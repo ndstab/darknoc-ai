@@ -1,1 +1,127 @@
-# darknoc-ai
+# Dark NOC - AI Layer (Intelligence Pipeline)
+
+A FastAPI-based Intelligence Pipeline for Network Operations Center platform, implementing Detection, Correlation, and Root Cause Analysis (RCA) capabilities.
+
+## Overview
+
+This system implements Phases 0, 1, and 2 of the Intelligence Pipeline:
+- **Phase 0 (Planning):** Pydantic models for Alerts and Incidents
+- **Phase 1 (Detection/Correlation):** Alert ingestion, deduplication (5-min window), and time/topology-based grouping
+- **Phase 2 (RCA):** Context aggregation and LLM-ready prompt preparation
+
+## Project Structure
+
+```
+darknoc/
+├── src/
+│   ├── core/           # Configuration and logging
+│   ├── models/         # Pydantic schemas (NormalizedAlert, Incident)
+│   ├── ingestion/      # Mock Kafka consumer + normalization
+│   ├── detection/      # Deduplication logic (5-min sliding window)
+│   ├── correlation/    # Time and topology-based grouping
+│   ├── context/        # Incident context builder
+│   ├── rca/            # RCA service with mock LLM caller
+│   ├── api/            # FastAPI routers and main app
+│   └── mocks/          # Alert stream and topology generators
+├── data/               # Alert data files
+├── main.py            # Application entry point
+└── requirements.txt   # Python dependencies
+```
+
+## Features
+
+### Detection Engine
+- Deduplicates alerts based on `source` and `metric` within a 5-minute window
+- Maintains an active alerts buffer with automatic cleanup
+
+### Correlation Engine
+- Groups alerts that share a `source` OR are connected in topology
+- Time-based correlation within a 10-minute window
+- Uses NetworkX to model network topology
+
+### RCA Service
+- Builds readable context from grouped alerts
+- Mock LLM integration (ready for GPT-4 or similar)
+- Generates incident narratives
+
+## Installation
+
+1. Create and activate a virtual environment:
+```bash
+python3 -m venv env
+source env/bin/activate  # On Windows: env\Scripts\activate
+```
+
+2. Install dependencies:
+```bash
+pip install -r requirements.txt
+```
+
+## Running the Application
+
+Start the FastAPI server:
+```bash
+python main.py
+```
+
+The API will be available at `http://localhost:8000`
+
+API Documentation:
+- Swagger UI: `http://localhost:8000/docs`
+- ReDoc: `http://localhost:8000/redoc`
+
+## API Endpoints
+
+### POST `/api/v1/ingest`
+Ingest a single normalized alert. Returns processing status and incident information.
+
+### GET `/api/v1/incidents`
+Get all incidents with their alerts, topology, and narratives.
+
+### GET `/api/v1/incidents/{incident_id}`
+Get a specific incident by ID.
+
+### GET `/api/v1/alerts`
+Get all active alerts in the buffer.
+
+### POST `/api/v1/ingest/batch`
+Ingest multiple alerts in a batch.
+
+## Data Schema
+
+The system uses alert data from `data/matrecomm_synthetic_alerts.xlsx` with the following schema:
+- `alert_id`: Unique alert identifier
+- `timestamp`: Alert timestamp
+- `alert_name`: Metric name (e.g., "CPUHigh", "DiskFull")
+- `service`: Service name (e.g., "gateway-service")
+- `resource`: Resource identifier (e.g., "node-01")
+- `severity_score`: Severity (1-10)
+- `env`: Environment (prod, dev, staging)
+- `region`: Region identifier
+- `value`: Metric value
+- `description`: Alert description
+
+## Configuration
+
+Configuration is managed through environment variables (see `src/core/config.py`):
+- `DEDUPLICATION_WINDOW_MINUTES`: Default 5
+- `CORRELATION_WINDOW_MINUTES`: Default 10
+- `LOG_LEVEL`: Default "INFO"
+- `API_HOST`: Default "0.0.0.0"
+- `API_PORT`: Default 8000
+
+## Tech Stack
+
+- Python 3.11+
+- FastAPI
+- Pydantic v2
+- NetworkX (for topology modeling)
+- Pandas (for data processing)
+- Uvicorn (ASGI server)
+
+## Development
+
+The system is designed as a standalone Python skeleton with mocks, ready for integration with:
+- Real Kafka consumers
+- Neo4j topology database
+- LLM APIs (GPT-4, Claude, etc.)

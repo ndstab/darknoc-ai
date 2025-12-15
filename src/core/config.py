@@ -1,0 +1,35 @@
+"""Configuration management using environment variables."""
+from pydantic_settings import BaseSettings
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables."""
+    
+    # API Settings
+    api_title: str = "Dark NOC - AI Layer"
+    api_version: str = "0.1.0"
+    api_host: str = "0.0.0.0"
+    api_port: int = 8000
+    
+    # Logging
+    log_level: str = "INFO"
+    log_format: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+    
+    # Detection Settings
+    deduplication_window_minutes: int = 5
+    
+    # Correlation Settings
+    correlation_window_minutes: int = 10
+    
+    # Data Source
+    data_file_path: str = "data/matrecomm_synthetic_alerts.xlsx"
+    
+    class Config:
+        env_file = ".env"
+        env_file_encoding = "utf-8"
+        case_sensitive = False
+
+
+# Global settings instance
+settings = Settings()
+

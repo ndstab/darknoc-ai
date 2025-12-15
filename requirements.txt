@@ -1,3 +1,15 @@
+# Core dependencies
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+pydantic>=2.0.0
+pydantic-settings>=2.0.0
+
+# Data processing
 pandas>=2.0.0
 openpyxl>=3.1.0
 
+# Network topology
+networkx>=3.0
+
+# Async support (built-in with Python 3.11+)
+# asyncio is part of the standard library
