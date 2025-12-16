@@ -119,6 +119,50 @@ Configuration is managed through environment variables (see `src/core/config.py`
 - Pandas (for data processing)
 - Uvicorn (ASGI server)
 
+## Testing
+
+### Test the Pipeline Components
+
+Run the pipeline test script to verify detection, correlation, and RCA functionality:
+
+```bash
+python test_pipeline.py
+```
+
+This will:
+- Test detection/deduplication engine
+- Test correlation/grouping engine
+- Test context building
+- Test RCA narrative generation
+- Test topology graph
+- Run a full end-to-end pipeline test
+
+### Test the API Endpoints
+
+1. Start the FastAPI server:
+```bash
+python main.py
+```
+
+2. In another terminal, run the API test script:
+```bash
+python test_api.py
+```
+
+This will test:
+- Health check endpoint
+- Single alert ingestion
+- Batch alert ingestion
+- Getting incidents
+- Getting active alerts
+
+### Manual API Testing
+
+You can also test the API manually using the Swagger UI:
+1. Start the server: `python main.py`
+2. Open `http://localhost:8000/docs` in your browser
+3. Use the interactive API documentation to test endpoints
+
 ## Development
 
 The system is designed as a standalone Python skeleton with mocks, ready for integration with:

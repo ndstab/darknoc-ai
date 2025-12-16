@@ -13,3 +13,6 @@ networkx>=3.0
 
 # Async support (built-in with Python 3.11+)
 # asyncio is part of the standard library
+
+# Testing
+requests>=2.31.0

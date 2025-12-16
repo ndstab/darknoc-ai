@@ -43,8 +43,7 @@ class DetectionService:
         
         # Check for duplicates: same source AND same metric within the window
         for existing_alert in active_alerts_buffer:
-            if (existing_alert.source == new_alert.source and 
-                existing_alert.metric == new_alert.metric and
+            if (existing_alert.metric == new_alert.metric and
                 existing_alert.timestamp >= window_start):
                 logger.debug(
                     f"Duplicate alert detected: {new_alert.id} matches {existing_alert.id} "

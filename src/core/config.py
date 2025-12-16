@@ -21,8 +21,8 @@ class Settings(BaseSettings):
     # Correlation Settings
     correlation_window_minutes: int = 10
     
-    # Data Source
-    data_file_path: str = "data/matrecomm_synthetic_alerts.xlsx"
+    # Data Source (default to new normalized CSV)
+    data_file_path: str = "data/synthetic_alarms_normalized_1765818736160.csv"
     
     class Config:
         env_file = ".env"
