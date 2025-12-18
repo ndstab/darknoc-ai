@@ -9,38 +9,50 @@ class NormalizedAlert(BaseModel):
     """
     Normalized alert model after ingestion and processing.
 
-    This schema is aligned with the CSV data in
-    `data/synthetic_alarms_normalized_*.csv`.
+    This schema is aligned with the new CSV data structure in
+    `data/synthetic-alerts-*.csv`.
     """
 
     # Core identifiers
     id: str = Field(
-        default_factory=lambda: str(uuid.uuid4()),
-        description="Internal unique alert identifier",
+        ...,
+        description="Alert identifier from CSV",
     )
     alert_id: str = Field(
         ...,
         alias="alertId",
-        description="External alert identifier (e.g., 'RouterAlert-699')",
+        description="Alert identifier (same as id)",
     )
 
     # Time
-    timestamp: datetime = Field(..., description="Alert timestamp")
+    timestamp: datetime = Field(..., description="Alert timestamp (mapped from occurred_at)")
+
+    # Action type
+    action: str = Field(
+        ...,
+        description="Alert action: trigger, update, or resolve",
+    )
+
+    # Deduplication key
+    dedup_key: str = Field(
+        ...,
+        description="Deduplication key for grouping similar alerts",
+    )
 
     # Normalized fields used by detection/correlation
     source: str = Field(
         ...,
-        description="Logical source of the alert (mapped from deviceId)",
+        description="Source system/service (e.g., cache-redis, database-cluster)",
     )
     metric: str = Field(
         ...,
-        description="Metric or alarm type (mapped from alarmName)",
+        description="Metric or alert type (mapped from summary)",
     )
 
     # Severity
     severity_level: str = Field(
         ...,
-        description="Severity label from source system (e.g., 'Critical', 'Major', 'Warning')",
+        description="Severity label (critical, error, warning, info)",
     )
     severity: int = Field(
         ...,
@@ -50,78 +62,62 @@ class NormalizedAlert(BaseModel):
     )
 
     # Descriptive fields
-    name: str = Field(..., description="Alarm name (alarmName)")
-    description: Optional[str] = Field(None, description="Alert description")
-    status: str = Field(..., description="Current status (e.g., Investigating, Closed)")
-    category: str = Field(..., description="Category (e.g., Router, Server, Gateway)")
-    technology: Optional[str] = Field(
-        None, description="Technology (e.g., MPLS, 5G, GPON)"
-    )
+    summary: str = Field(..., description="Alert summary/description")
+    name: str = Field(..., description="Alert name (same as summary)")
+    description: Optional[str] = Field(None, description="Alert description (same as summary)")
+    status: str = Field(default="Open", description="Current status (derived from action)")
 
-    # Device information
-    device_ip_address: str = Field(..., alias="deviceIpAddress")
-    device_id: str = Field(..., alias="deviceId")
-    device_manufacturer: Optional[str] = Field(
-        None, alias="deviceManufacturer", description="Device vendor/manufacturer"
-    )
+    # Grouping and classification
+    group: str = Field(..., description="Group category (e.g., security, database, infrastructure)")
+    class_type: str = Field(..., alias="class", description="Class type (e.g., security, availability, performance, capacity, compliance)")
+    entity: str = Field(..., description="Entity name (e.g., cache-redis-4, database-cluster-10)")
+    tenant: str = Field(..., description="Tenant name (e.g., oscorp, wayne-enterprises)")
+    env: str = Field(..., description="Environment (dev, prod, staging)")
 
-    # Location
-    location_city: Optional[str] = Field(None, alias="locationCity")
-    location_building: Optional[str] = Field(None, alias="locationBuilding")
-    location_floor: Optional[str] = Field(None, alias="locationFloor")
-    location_rack: Optional[str] = Field(None, alias="locationRack")
+    # Topology and location
+    topology_node: Optional[str] = Field(None, description="Topology node identifier")
+    region: Optional[str] = Field(None, description="Geographic region (e.g., us-east-1, ap-south-1)")
 
-    # Ownership / workflow
-    assigned_team: Optional[str] = Field(None, alias="assignedTeam")
-    assigned_owner: Optional[str] = Field(None, alias="assignedOwner")
+    # Tags
+    tags: Optional[str] = Field(None, description="Semicolon-separated tags")
 
-    # Flags
-    acknowledged: bool = Field(..., description="Whether the alert has been acknowledged")
-    service_affecting: bool = Field(
-        ..., alias="serviceAffecting", description="Whether the alert is service affecting"
-    )
-    is_escalated: bool = Field(..., alias="isEscalated")
+    # Metric information
+    metric_value: Optional[float] = Field(None, description="Metric value")
+    metric_threshold: Optional[float] = Field(None, description="Metric threshold")
 
-    # Business context
-    customer_name: Optional[str] = Field(None, alias="customerName")
-    source_system: Optional[str] = Field(
-        None,
-        alias="source",
-        description="Upstream source system (e.g., Syslog, CloudWatch, ITSM Integration)",
-    )
+    # Legacy fields for backward compatibility (optional)
+    category: Optional[str] = Field(None, description="Category (mapped from group for compatibility)")
+    technology: Optional[str] = Field(None, description="Technology (not in new schema, kept for compatibility)")
+    device_id: Optional[str] = Field(None, alias="deviceId", description="Device identifier (mapped from entity for compatibility)")
+    site_id: Optional[str] = Field(None, alias="siteId", description="Site identifier (not in new schema)")
+    customer_name: Optional[str] = Field(None, alias="customerName", description="Customer name (mapped from tenant for compatibility)")
 
     class Config:
         populate_by_name = True
         json_schema_extra = {
             "example": {
-                "id": "3d45eea61c0628",
-                "alertId": "RouterAlert-699",
-                "timestamp": "2025-12-15T15:48:50.686Z",
-                "alarmName": "Connection Lost",
-                "description": "Device RTRHHM7BB45 connection lost",
-                "severity": "Critical",
-                "status": "Investigating",
-                "category": "Router",
-                "technology": "MPLS",
-                "deviceIpAddress": "141.1.67.141",
-                "deviceId": "RTRHHM7BB45",
-                "deviceManufacturer": "MikroTik",
-                "locationCity": "Mumbai",
-                "locationBuilding": "Data Center 1",
-                "locationFloor": "Floor 10",
-                "locationRack": "Rack-45",
-                "assignedTeam": "Database Admin",
-                "assignedOwner": "Mike Johnson",
-                "acknowledged": True,
-                "serviceAffecting": False,
-                "isEscalated": False,
-                "customerName": "Retail Chain",
-                "source": "Syslog",
-                # Derived/normalized fields:
-                "source_system": "Syslog",
-                "source": "RTRHHM7BB45",
-                "metric": "Connection Lost",
-                "severity_level": "Critical",
+                "id": "alert-1765991866473-1343-237hxahp4",
+                "alertId": "alert-1765991866473-1343-237hxahp4",
+                "timestamp": "2025-12-17T17:17:46.530Z",
+                "action": "update",
+                "dedup_key": "cache-redis-security-2",
+                "source": "cache-redis",
+                "metric": "Potential DDoS attack",
+                "severity_level": "critical",
+                "severity": 10,
+                "summary": "Potential DDoS attack",
+                "name": "Potential DDoS attack",
+                "status": "Open",
+                "group": "security",
+                "class": "security",
+                "entity": "cache-redis-4",
+                "tenant": "oscorp",
+                "env": "dev",
+                "topology_node": "node-5",
+                "region": "ap-south-1",
+                "tags": "security;security;critical",
+                "metric_value": 21.0,
+                "metric_threshold": 83.0,
             }
         }
 

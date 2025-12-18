@@ -29,8 +29,9 @@ class DetectionService:
         """
         Check if an alert is a duplicate within the deduplication window.
         
-        Logic: If an alert with the same source and metric exists in the buffer
-        within the last N minutes, mark as duplicate.
+        Logic: If an alert with the same dedup_key exists in the buffer
+        within the last N minutes, mark as duplicate. If dedup_key is not available,
+        fall back to source + metric matching.
         
         Args:
             new_alert: The new alert to check
@@ -41,9 +42,21 @@ class DetectionService:
         """
         window_start = new_alert.timestamp - self.deduplication_window
         
-        # Check for duplicates: same source AND same metric within the window
+        # Primary strategy: Use dedup_key if available
+        if new_alert.dedup_key:
+            for existing_alert in active_alerts_buffer:
+                if (existing_alert.dedup_key == new_alert.dedup_key and
+                    existing_alert.timestamp >= window_start):
+                    logger.debug(
+                        f"Duplicate alert detected: {new_alert.id} matches {existing_alert.id} "
+                        f"(dedup_key: {new_alert.dedup_key})"
+                    )
+                    return True, existing_alert
+        
+        # Fallback strategy: same source AND same metric within the window
         for existing_alert in active_alerts_buffer:
-            if (existing_alert.metric == new_alert.metric and
+            if (existing_alert.source == new_alert.source and
+                existing_alert.metric == new_alert.metric and
                 existing_alert.timestamp >= window_start):
                 logger.debug(
                     f"Duplicate alert detected: {new_alert.id} matches {existing_alert.id} "
@@ -73,7 +86,8 @@ class DetectionService:
         # Add to buffer if not duplicate
         if not is_duplicate:
             self.active_alerts_buffer.append(processed_alert)
-            logger.info(f"New alert detected: {processed_alert.id} ({processed_alert.source}/{processed_alert.metric})")
+            # Log only at debug level to reduce noise
+            logger.debug(f"New alert detected: {processed_alert.id} ({processed_alert.source}/{processed_alert.metric})")
         else:
             logger.debug(f"Duplicate alert filtered: {alert.id}")
         

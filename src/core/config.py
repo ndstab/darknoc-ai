@@ -21,8 +21,8 @@ class Settings(BaseSettings):
     # Correlation Settings
     correlation_window_minutes: int = 10
     
-    # Data Source (default to new normalized CSV)
-    data_file_path: str = "data/synthetic_alarms_normalized_1765818736160.csv"
+    # Data Source (default to synthetic alerts CSV)
+    data_file_path: str = "data/synthetic-alerts-1765991868096.csv"
     
     class Config:
         env_file = ".env"

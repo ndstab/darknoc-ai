@@ -9,12 +9,12 @@ from src.core.logging import logger
 class MockKafkaConsumer:
     """Mock Kafka consumer that simulates alert ingestion."""
     
-    def __init__(self, data_file: str = "data/matrecomm_synthetic_alerts.xlsx"):
+    def __init__(self, data_file: str = "data/darknoc_alerts_1765904200146.csv"):
         """
         Initialize the mock consumer.
         
         Args:
-            data_file: Path to the Excel file containing alert data
+            data_file: Path to the CSV file containing alert data
         """
         self.data_file = data_file
     

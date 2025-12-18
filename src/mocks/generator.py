@@ -13,8 +13,8 @@ def generate_stream(data_file: str = None) -> Iterator[Dict[str, Any]]:
     """
     Generate a stream of alerts from the data file.
 
-    Supports both CSV and Excel, but defaults to the new normalized CSV:
-    `data/synthetic_alarms_normalized_*.csv`.
+    Supports both CSV and Excel, but defaults to the synthetic alerts CSV:
+    `data/synthetic-alerts-*.csv`.
 
     Yields:
         Dictionary representing a raw alert row.
@@ -30,17 +30,19 @@ def generate_stream(data_file: str = None) -> Iterator[Dict[str, Any]]:
             df = pd.read_excel(file_path)
 
         # Ensure timestamp column exists and is datetime
-        if "timestamp" in df.columns and df["timestamp"].dtype == "object":
-            df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
+        # New CSV uses 'occurred_at' instead of 'timestamp'
+        timestamp_col = "occurred_at" if "occurred_at" in df.columns else "timestamp"
+        if timestamp_col in df.columns and df[timestamp_col].dtype == "object":
+            df[timestamp_col] = pd.to_datetime(df[timestamp_col], errors="coerce")
 
         # Sort by timestamp if present
-        if "timestamp" in df.columns:
-            df = df.sort_values("timestamp")
+        if timestamp_col in df.columns:
+            df = df.sort_values(timestamp_col)
 
         logger.info(f"Loading {len(df)} alerts from {file_path}")
 
         for _, row in df.iterrows():
-            # For the new CSV data we can just yield the row as-is (dict)
+            # Yield the row as-is (dict)
             yield dict(row)
 
     except Exception as e:
@@ -144,19 +146,22 @@ def get_mock_topology() -> nx.DiGraph:
     """
     Create a mock network topology graph driven by the alert data.
 
-    Uses the normalized CSV to infer:
-      - Devices (deviceId/deviceIpAddress)
-      - Customers
-      - Locations (city/building/floor/rack)
-      - Categories (Router, Server, Gateway, ...)
-      - Technologies (MPLS, 5G, GPON, ...)
-      - Source systems (Syslog, CloudWatch, ...)
+    Uses the synthetic-alerts CSV to infer:
+      - Entities (entity)
+      - Sources (source)
+      - Topology nodes (topology_node)
+      - Regions
+      - Groups (group)
+      - Classes (class)
+      - Tenants (tenant)
+      - Environments (env)
 
     The topology connects:
-      customer -> city -> building -> floor -> rack -> device
-      category -> device
-      technology -> device
-      source_system -> device
+      region -> tenant -> env -> entity
+      group -> entity
+      class -> entity
+      source -> entity
+      topology_node -> entity
     """
     file_path = settings.data_file_path
     G = nx.DiGraph()
@@ -172,112 +177,113 @@ def get_mock_topology() -> nx.DiGraph:
             logger.warning("Topology CSV is empty, using static fallback topology")
             return _build_static_topology()
 
-        # Normalize missing columns
+        # Normalize missing columns (handle both old and new CSV formats)
         for col in [
-            "deviceId",
-            "deviceIpAddress",
-            "customerName",
-            "locationCity",
-            "locationBuilding",
-            "locationFloor",
-            "locationRack",
-            "category",
-            "technology",
+            "entity",
             "source",
+            "topology_node",
+            "region",
+            "group",
+            "class",
+            "tenant",
+            "env",
+            # Legacy support
+            "deviceId",
+            "siteId",
+            "category",
         ]:
             if col not in df.columns:
                 df[col] = None
 
         # Iterate over rows to build hierarchical graph
         for _, row in df.iterrows():
-            device_id = str(row["deviceId"]) if pd.notna(row["deviceId"]) else None
-            device_ip = (
-                str(row["deviceIpAddress"]) if pd.notna(row["deviceIpAddress"]) else None
-            )
-            customer = (
-                str(row["customerName"]) if pd.notna(row["customerName"]) else None
-            )
-            city = str(row["locationCity"]) if pd.notna(row["locationCity"]) else None
-            building = (
-                str(row["locationBuilding"])
-                if pd.notna(row["locationBuilding"])
-                else None
-            )
-            floor = (
-                str(row["locationFloor"]) if pd.notna(row["locationFloor"]) else None
-            )
-            rack = (
-                str(row["locationRack"]) if pd.notna(row["locationRack"]) else None
-            )
-            category = (
-                str(row["category"]) if pd.notna(row["category"]) else None
-            )
-            technology = (
-                str(row["technology"]) if pd.notna(row["technology"]) else None
-            )
-            source_system = (
-                str(row["source"]) if pd.notna(row["source"]) else None
-            )
+            # New CSV fields
+            entity = str(row["entity"]) if pd.notna(row["entity"]) else None
+            source = str(row["source"]) if pd.notna(row["source"]) else None
+            topology_node = str(row["topology_node"]) if pd.notna(row["topology_node"]) and str(row["topology_node"]).strip() != "" else None
+            region = str(row["region"]) if pd.notna(row["region"]) else None
+            group = str(row["group"]) if pd.notna(row["group"]) else None
+            class_type = str(row["class"]) if pd.notna(row["class"]) else None
+            tenant = str(row["tenant"]) if pd.notna(row["tenant"]) else None
+            env = str(row["env"]) if pd.notna(row["env"]) else None
 
-            # Skip rows without a device identifier
-            if not device_id and not device_ip:
+            # Skip rows without an entity
+            if not entity:
                 continue
 
-            # Device node (primary node used as alert "source")
-            device_node = device_id or device_ip
+            # Entity node (primary node used as alert "entity")
+            entity_node = entity
             G.add_node(
-                device_node,
-                type="device",
-                device_id=device_id,
-                device_ip=device_ip,
-                category=category,
-                technology=technology,
+                entity_node,
+                type="entity",
+                entity=entity,
+                source=source,
+                topology_node=topology_node,
+                region=region,
+                group=group,
+                class_type=class_type,
+                tenant=tenant,
+                env=env,
             )
 
-            # Customer -> City -> Building -> Floor -> Rack -> Device
-            if customer:
-                G.add_node(customer, type="customer")
-                G.add_edge(customer, device_node)
-            if city:
-                city_node = f"{customer or 'GLOBAL'}::{city}"
-                G.add_node(city_node, type="city")
-                if customer:
-                    G.add_edge(customer, city_node)
-                G.add_edge(city_node, device_node)
-            if building:
-                bld_node = f"{city or 'UNKNOWN_CITY'}::{building}"
-                G.add_node(bld_node, type="building")
-                if city:
-                    G.add_edge(city_node, bld_node)
-                G.add_edge(bld_node, device_node)
-            if floor:
-                floor_node = f"{building or 'UNKNOWN_BUILDING'}::{floor}"
-                G.add_node(floor_node, type="floor")
-                if building:
-                    G.add_edge(bld_node, floor_node)
-                G.add_edge(floor_node, device_node)
-            if rack:
-                rack_node = f"{floor or 'UNKNOWN_FLOOR'}::{rack}"
-                G.add_node(rack_node, type="rack")
-                if floor:
-                    G.add_edge(floor_node, rack_node)
-                G.add_edge(rack_node, device_node)
+            # Region -> Tenant -> Env -> Entity hierarchy
+            if region:
+                region_node = f"region::{region}"
+                G.add_node(region_node, type="region", region=region)
+                G.add_edge(region_node, entity_node)
+                
+                if tenant:
+                    tenant_node = f"{region}::tenant::{tenant}"
+                    G.add_node(tenant_node, type="tenant", tenant=tenant, region=region)
+                    G.add_edge(region_node, tenant_node)
+                    
+                    if env:
+                        env_node = f"{tenant}::env::{env}"
+                        G.add_node(env_node, type="env", env=env, tenant=tenant, region=region)
+                        G.add_edge(tenant_node, env_node)
+                        G.add_edge(env_node, entity_node)
+                    else:
+                        G.add_edge(tenant_node, entity_node)
+                else:
+                    # If no tenant, connect region directly to entity
+                    pass
+            elif tenant:
+                # If no region but has tenant
+                tenant_node = f"tenant::{tenant}"
+                G.add_node(tenant_node, type="tenant", tenant=tenant)
+                if env:
+                    env_node = f"{tenant}::env::{env}"
+                    G.add_node(env_node, type="env", env=env, tenant=tenant)
+                    G.add_edge(tenant_node, env_node)
+                    G.add_edge(env_node, entity_node)
+                else:
+                    G.add_edge(tenant_node, entity_node)
 
-            # Category -> Device
-            if category:
-                G.add_node(category, type="category")
-                G.add_edge(category, device_node)
+            # Group -> Entity
+            if group:
+                group_node = f"group::{group}"
+                G.add_node(group_node, type="group", group=group)
+                G.add_edge(group_node, entity_node)
 
-            # Technology -> Device
-            if technology:
-                G.add_node(technology, type="technology")
-                G.add_edge(technology, device_node)
+            # Class -> Entity
+            if class_type:
+                class_node = f"class::{class_type}"
+                G.add_node(class_node, type="class", class_type=class_type)
+                G.add_edge(class_node, entity_node)
 
-            # Source System -> Device
-            if source_system:
-                src_node = f"src::{source_system}"
-                G.add_node(src_node, type="source_system")
-                G.add_edge(src_node, device_node)
+            # Source -> Entity
+            if source:
+                source_node = f"source::{source}"
+                G.add_node(source_node, type="source", source=source)
+                G.add_edge(source_node, entity_node)
+
+            # Topology Node -> Entity
+            if topology_node:
+                topo_node = f"topo::{topology_node}"
+                G.add_node(topo_node, type="topology_node", topology_node=topology_node)
+                G.add_edge(topo_node, entity_node)
+                # Also connect entity to topology node for bidirectional relationships
+                G.add_edge(entity_node, topo_node)
 
         logger.info(
             f"Created data-driven mock topology with {G.number_of_nodes()} nodes and {G.number_of_edges()} edges"

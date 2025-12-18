@@ -29,9 +29,10 @@ class ContextBuilder:
         # Sort alerts by timestamp
         sorted_alerts = sorted(incident_group, key=lambda a: a.timestamp)
         
-        # Extract relevant topology nodes
+        # Extract relevant topology nodes (use entity or source)
+        entities = [alert.entity or alert.source for alert in sorted_alerts]
         sources = [alert.source for alert in sorted_alerts]
-        relevant_nodes = set(sources)
+        relevant_nodes = set(entities + sources)
         
         # Get subgraph of relevant topology
         subgraph = self.topology.subgraph(relevant_nodes).copy()
@@ -44,18 +45,33 @@ class ContextBuilder:
                 "end": sorted_alerts[-1].timestamp.isoformat()
             },
             "sources": list(set(sources)),
+            "entities": list(set(entities)),
             "metrics": list(set([alert.metric for alert in sorted_alerts])),
-            "services": list(set([alert.service for alert in sorted_alerts])),
+            "groups": list(set([alert.group for alert in sorted_alerts])),
+            "classes": list(set([alert.class_type for alert in sorted_alerts])),
+            "tenants": list(set([alert.tenant for alert in sorted_alerts])),
+            "envs": list(set([alert.env for alert in sorted_alerts])),
+            "regions": list(set([alert.region for alert in sorted_alerts if alert.region])),
             "max_severity": max([alert.severity for alert in sorted_alerts]),
             "alerts": [
                 {
                     "id": alert.id,
                     "source": alert.source,
+                    "entity": alert.entity,
                     "metric": alert.metric,
-                    "value": alert.value,
+                    "summary": alert.summary,
+                    "metric_value": alert.metric_value,
+                    "metric_threshold": alert.metric_threshold,
                     "severity": alert.severity,
+                    "severity_level": alert.severity_level,
                     "timestamp": alert.timestamp.isoformat(),
-                    "service": alert.service,
+                    "action": alert.action,
+                    "group": alert.group,
+                    "class": alert.class_type,
+                    "tenant": alert.tenant,
+                    "env": alert.env,
+                    "region": alert.region,
+                    "topology_node": alert.topology_node,
                     "description": alert.description
                 }
                 for alert in sorted_alerts
