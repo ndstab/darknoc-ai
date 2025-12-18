@@ -7,9 +7,14 @@ pydantic-settings>=2.0.0
 # Data processing
 pandas>=2.0.0
 openpyxl>=3.1.0
+numpy>=1.24.0
 
 # Network topology
 networkx>=3.0
+
+# ML/AI dependencies
+sentence-transformers>=2.2.0
+torch>=2.0.0  # Required by sentence-transformers
 
 # Async support (built-in with Python 3.11+)
 # asyncio is part of the standard library

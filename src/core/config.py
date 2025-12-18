@@ -21,6 +21,16 @@ class Settings(BaseSettings):
     # Correlation Settings
     correlation_window_minutes: int = 10
     
+    # Embedding/ML Settings
+    use_embeddings: bool = True  # Enable ML-based grouping
+    embedding_threshold: float = 0.80  # Minimum similarity for embedding-based grouping (0-1)
+    embedding_model: str = "all-MiniLM-L6-v2"  # Sentence transformer model name
+    
+    # Group Finalization Settings
+    finalization_inactivity_minutes: int = 15  # Time without new alerts before finalization
+    max_group_size: int = 5  # Maximum alerts in a group before auto-finalization
+    min_group_size_for_finalization: int = 1  # Minimum alerts required for finalization
+    
     # Data Source (default to synthetic alerts CSV)
     data_file_path: str = "data/synthetic-alerts-1765991868096.csv"
     
