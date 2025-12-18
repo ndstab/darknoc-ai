@@ -2,7 +2,7 @@
 from typing import List, Dict, Any
 import networkx as nx
 from src.models.schemas import NormalizedAlert, Incident
-from src.mocks.generator import get_mock_topology
+from src.topology.loader import get_topology
 from src.core.logging import logger
 
 
@@ -11,7 +11,7 @@ class ContextBuilder:
     
     def __init__(self):
         """Initialize the context builder."""
-        self.topology = get_mock_topology()
+        self.topology = get_topology()
     
     def build_context(self, incident_group: List[NormalizedAlert]) -> Dict[str, Any]:
         """

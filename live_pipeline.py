@@ -16,7 +16,7 @@ import os
 from datetime import datetime
 from typing import List, Dict, Set, Optional
 from collections import defaultdict
-from src.mocks.generator import generate_stream
+from src.ingestion.stream import generate_stream
 from src.ingestion.normalizer import normalize_alert
 from src.detection.service import DetectionService
 from src.correlation.service import CorrelationService

@@ -5,7 +5,7 @@ import networkx as nx
 from src.models.schemas import NormalizedAlert
 from src.core.config import settings
 from src.core.logging import logger
-from src.mocks.generator import get_mock_topology
+from src.topology.loader import get_topology
 from src.correlation.group_finalizer import GroupFinalizer
 
 
@@ -33,7 +33,7 @@ class CorrelationService:
         self.correlation_window = timedelta(
             minutes=correlation_window_minutes or settings.correlation_window_minutes
         )
-        self.topology = get_mock_topology()
+        self.topology = get_topology()
         
         # Embedding service (lazy initialization)
         self.use_embeddings = use_embeddings if use_embeddings is not None else settings.use_embeddings

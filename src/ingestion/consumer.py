@@ -2,7 +2,7 @@
 import asyncio
 from typing import AsyncIterator, Dict, Any
 from src.ingestion.normalizer import normalize_alert
-from src.mocks.generator import generate_stream
+from src.ingestion.stream import generate_stream
 from src.core.logging import logger
 
 
