@@ -226,6 +226,13 @@ class CorrelationService:
         for idx, group in enumerate(newly_finalized, 1):
             state = self.finalizer.update_group_state(group, current_time)
             
+            # Sort group by timestamp for accurate time range
+            sorted_group = sorted(group, key=lambda a: a.timestamp)
+            first_alert_time = state.get('first_alert_time', sorted_group[0].timestamp)
+            last_alert_time = state.get('last_alert_time', sorted_group[-1].timestamp)
+            time_span = (last_alert_time - first_alert_time).total_seconds() / 60
+            time_since_first = (current_time - first_alert_time).total_seconds() / 60
+            
             entities = list(set([a.entity for a in group if a.entity]))
             tenants = list(set([a.tenant for a in group if a.tenant]))
             sources = list(set([a.source for a in group if a.source]))
@@ -236,8 +243,9 @@ class CorrelationService:
             logger.info(f"    Group ID: {state['group_id'][:30]}")
             logger.info(f"    Size: {state['size']} alerts")
             logger.info(f"    Finalization Reason: {state['finalization_reason']}")
-            logger.info(f"    Time Range: {group[0].timestamp} to {group[-1].timestamp}")
-            logger.info(f"    Duration: {(state.get('first_alert_time', group[0].timestamp) - state.get('first_seen', group[0].timestamp)).total_seconds()/60:.1f} min since first alert")
+            logger.info(f"    Time Range: {first_alert_time} to {last_alert_time}")
+            logger.info(f"    Time Span: {time_span:.2f} min (from first to last alert)")
+            logger.info(f"    Time Since First Alert: {time_since_first:.2f} min")
             logger.info(f"    Characteristics:")
             logger.info(f"      Entities ({len(entities)}): {entities[:3]}{'...' if len(entities) > 3 else ''}")
             logger.info(f"      Tenants ({len(tenants)}): {tenants}")
