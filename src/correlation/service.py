@@ -5,6 +5,7 @@ import networkx as nx
 from src.models.schemas import NormalizedAlert
 from src.core.config import settings
 from src.core.logging import logger
+from src.core.rules import get_rule_loader
 from src.topology.loader import get_topology
 from src.correlation.group_finalizer import GroupFinalizer
 
@@ -18,29 +19,31 @@ class CorrelationService:
         use_embeddings: bool = None,
         embedding_threshold: float = None,
         finalization_inactivity_minutes: int = None,
-        max_group_size: int = None
+        max_group_size: int = None,
+        rules_file_path: Optional[str] = None
     ):
         """
         Initialize the correlation service.
-        
-        Args:
-            correlation_window_minutes: Time window for correlation (defaults to config)
-            use_embeddings: Whether to use ML-based embeddings for grouping (defaults to config)
-            embedding_threshold: Minimum similarity threshold for embedding-based grouping (defaults to config)
-            finalization_inactivity_minutes: Time without new alerts before finalization (defaults to config)
-            max_group_size: Maximum alerts in a group before auto-finalization (defaults to config)
         """
-        self.correlation_window = timedelta(
-            minutes=correlation_window_minutes or settings.correlation_window_minutes
+        self.rule_loader = get_rule_loader(rules_file_path or settings.rules_file_path)
+        
+        if correlation_window_minutes is not None:
+            self.correlation_window = timedelta(minutes=correlation_window_minutes)
+        else:
+            self.correlation_window = timedelta(minutes=self.rule_loader.get_grouping_window())
+        
+        self.strategies = self.rule_loader.get_grouping_strategies()
+        logger.info(
+            f"CorrelationService initialized with {len(self.strategies)} grouping strategies "
+            f"(window: {self.correlation_window.total_seconds()/60:.1f} minutes)"
         )
+        
         self.topology = get_topology()
         
-        # Embedding service (lazy initialization)
         self.use_embeddings = use_embeddings if use_embeddings is not None else settings.use_embeddings
         self.embedding_threshold = embedding_threshold or settings.embedding_threshold
         self._embedding_service = None
         
-        # Track which groups were matched via embeddings (for strategy detection)
         self._embedding_matched_groups: Set[str] = set()
         
         if self.use_embeddings:
@@ -64,14 +67,11 @@ class CorrelationService:
         """
         Group alerts using hybrid correlation strategies (rule-based + ML-based).
         
-        Grouping strategies (in priority order):
-        1. Same dedup_key (deduplication key grouping - highest priority)
-        2. Same entity + same class (entity-level incidents by class type)
-        3. Same tenant + same env + same region + same class (very specific tenant incidents)
-        4. ML-based embeddings (if enabled and all rules fail)
+        Grouping strategies are loaded dynamically from rules.yaml file.
+        Strategies are evaluated in priority order until a match is found.
+        If no rule-based strategy matches, ML-based embeddings are used (if enabled).
         
-        Note: Rules are intentionally minimal and specific to allow embeddings to handle
-        most grouping work. Only 3 rules catch obvious exact matches.
+        Note: Rules can be modified in config/rules.yaml without code changes.
         
         Args:
             buffer: List of alerts to group
@@ -82,7 +82,6 @@ class CorrelationService:
         if not buffer:
             return []
         
-        # Sort alerts by timestamp
         sorted_alerts = sorted(buffer, key=lambda a: a.timestamp)
         
         groups: List[List[NormalizedAlert]] = []
@@ -92,24 +91,17 @@ class CorrelationService:
             if alert.id in processed:
                 continue
             
-            # Define correlation window (bidirectional: check if alerts are within window of each other)
             window_start = alert.timestamp - self.correlation_window
             window_end = alert.timestamp + self.correlation_window
             
-            # First, try to find existing group using rule-based strategies
             matched_group = None
             matched_strategy = None
             
-            # Check existing groups for rule-based matches
-            # Skip finalized groups
-            # Use alert timestamp as reference to avoid timezone issues
             current_time = alert.timestamp
             for group in groups:
-                # Check if group is finalized (should not accept new alerts)
                 if not self.finalizer.should_accept_new_alert(group, alert, current_time):
                     continue
-                
-                # Check if any alert in group is within correlation window (bidirectional)
+                    
                 group_alerts_in_window = [
                     a for a in group
                     if abs((a.timestamp - alert.timestamp).total_seconds()) <= self.correlation_window.total_seconds()
@@ -118,7 +110,6 @@ class CorrelationService:
                 if not group_alerts_in_window:
                     continue
                 
-                # Try rule-based matching with any alert in the group
                 for other_alert in group_alerts_in_window:
                     if self._are_alerts_related_by_rules(alert, other_alert):
                         matched_group = group
@@ -128,31 +119,24 @@ class CorrelationService:
                 if matched_group:
                     break
             
-            # If rule-based failed, try embeddings (only if enabled)
             if not matched_group and self.use_embeddings and self._embedding_service:
-                # Get candidate groups within time window (bidirectional)
-                # Skip finalized groups
                 candidate_groups = [
                     group for group in groups
                     if (self.finalizer.should_accept_new_alert(group, alert, current_time) and
                         any(abs((a.timestamp - alert.timestamp).total_seconds()) <= self.correlation_window.total_seconds() for a in group))
                 ]
                 
-                # Filter candidate groups by tenant and source compatibility
-                # Alerts from different tenants or sources should not be grouped via embeddings
                 compatible_groups = []
                 for group in candidate_groups:
                     if not group:
                         continue
                     
-                    # Get tenant and source from first alert in group (groups should be homogeneous)
                     group_tenant = group[0].tenant if group[0].tenant else None
                     group_source = group[0].source if group[0].source else None
                     
                     alert_tenant = alert.tenant if alert.tenant else None
                     alert_source = alert.source if alert.source else None
                     
-                    # Alerts must have same tenant and source to be grouped via embeddings
                     tenant_match = (not alert_tenant and not group_tenant) or (alert_tenant == group_tenant)
                     source_match = (not alert_source and not group_source) or (alert_source == group_source)
                     
@@ -172,16 +156,15 @@ class CorrelationService:
                     )
                     result = self._embedding_service.find_best_group(
                         alert,
-                        compatible_groups,  # Use filtered groups
+                        compatible_groups,  
                         threshold=self.embedding_threshold,
-                        use_centroid=True  # Use centroid for performance
+                        use_centroid=True  
                     )
                     
                     if result:
                         matched_group, similarity, method = result
                         matched_strategy = f"embedding_{method}"
-                        # Track that this group was matched via embeddings
-                        group_id = id(matched_group)  # Use memory address as group identifier
+                        group_id = id(matched_group)  
                         self._embedding_matched_groups.add(group_id)
                         logger.info(
                             f"Alert {alert.id[:20]} matched group via embedding "
@@ -199,11 +182,9 @@ class CorrelationService:
                         f"(tenant: {alert.tenant}, source: {alert.source})"
                     )
             
-            # Add to matched group or create new group
             if matched_group:
                 matched_group.append(alert)
                 processed.add(alert.id)
-                # Invalidate centroid cache for the group
                 if self._embedding_service:
                     self._embedding_service.invalidate_group_cache(matched_group)
                 
@@ -212,7 +193,6 @@ class CorrelationService:
                     f"(strategy: {matched_strategy}, group size: {len(matched_group)})"
                 )
             else:
-                # Create new group
                 new_group = [alert]
                 groups.append(new_group)
                 processed.add(alert.id)
@@ -221,8 +201,6 @@ class CorrelationService:
                     f"(no matches found via rules or embeddings)"
                 )
         
-        # Check for finalized groups and separate them
-        # Use the latest alert timestamp as current time to avoid timezone issues
         if buffer:
             current_time = max(a.timestamp for a in buffer)
         else:
@@ -230,23 +208,42 @@ class CorrelationService:
         
         finalized = self.finalizer.get_finalized_groups(groups, current_time)
         
-        # Remove finalized groups from active groups
         active_groups = [g for g in groups if g not in finalized]
         
-        # Store finalized groups
         self.finalized_groups.extend(finalized)
         
-        # Log finalized groups
-        for group in finalized:
-            state = self.finalizer.update_group_state(group, current_time)
-            logger.info(
-                f"Group finalized: {state['group_id'][:20]}, "
-                f"size: {state['size']}, "
-                f"reason: {state['finalization_reason']}, "
-                f"time range: {group[0].timestamp} to {group[-1].timestamp}"
-            )
+        if finalized:
+            logger.info(f"=" * 80)
+            logger.info(f"FINALIZING {len(finalized)} GROUPS")
+            logger.info(f"=" * 80)
         
-        # Log final grouping summary
+        for idx, group in enumerate(finalized, 1):
+            state = self.finalizer.update_group_state(group, current_time)
+            
+            entities = list(set([a.entity for a in group if a.entity]))
+            tenants = list(set([a.tenant for a in group if a.tenant]))
+            sources = list(set([a.source for a in group if a.source]))
+            classes = list(set([a.class_type for a in group if a.class_type]))
+            groups = list(set([a.group for a in group if a.group]))
+            
+            logger.info(f"  [{idx}/{len(finalized)}] Finalized Group Details:")
+            logger.info(f"    Group ID: {state['group_id'][:30]}")
+            logger.info(f"    Size: {state['size']} alerts")
+            logger.info(f"    Finalization Reason: {state['finalization_reason']}")
+            logger.info(f"    Time Range: {group[0].timestamp} to {group[-1].timestamp}")
+            logger.info(f"    Time Span: {state['time_since_last_alert'].total_seconds():.1f} seconds since last alert")
+            logger.info(f"    First Seen: {state.get('first_seen', group[0].timestamp)}")
+            logger.info(f"    Characteristics:")
+            logger.info(f"      Entities ({len(entities)}): {entities[:3]}{'...' if len(entities) > 3 else ''}")
+            logger.info(f"      Tenants ({len(tenants)}): {tenants}")
+            logger.info(f"      Sources ({len(sources)}): {sources[:3]}{'...' if len(sources) > 3 else ''}")
+            logger.info(f"      Classes ({len(classes)}): {classes}")
+            logger.info(f"      Groups ({len(groups)}): {groups[:3]}{'...' if len(groups) > 3 else ''}")
+            logger.info(f"    Ready for context building and RCA processing")
+        
+        if finalized:
+            logger.info(f"=" * 80)
+        
         for group in active_groups:
             if len(group) > 1:
                 strategy = self._get_grouping_strategy(group)
@@ -258,7 +255,7 @@ class CorrelationService:
                     f"time since last alert: {state['time_since_last_alert'].total_seconds()/60:.1f} min)"
                 )
         
-        return active_groups  # Return only active (non-finalized) groups
+        return active_groups  
     
     def _are_alerts_related_by_rules(self, alert1: NormalizedAlert, alert2: NormalizedAlert) -> bool:
         """
@@ -267,17 +264,59 @@ class CorrelationService:
         """
         return self._are_alerts_related(alert1, alert2)
     
+    def _matches_strategy(self, alert1: NormalizedAlert, alert2: NormalizedAlert, strategy: Dict) -> bool:
+        """
+        Check if two alerts match according to a grouping strategy.
+        
+        Args:
+            alert1: First alert
+            alert2: Second alert
+            strategy: Strategy dictionary from rules
+            
+        Returns:
+            True if alerts match according to strategy
+        """
+        fields = strategy.get('fields', [])
+        require_all = strategy.get('require_all_fields', True)
+        match_type = strategy.get('match_type', 'exact')
+        
+        if match_type != 'exact':
+            logger.warning(f"Unsupported match_type '{match_type}', using 'exact'")
+        
+        matches = []
+        for field in fields:
+            val1 = getattr(alert1, field, None)
+            val2 = getattr(alert2, field, None)
+            
+            if not hasattr(alert1, field) or not hasattr(alert2, field):
+                logger.warning(f"Field '{field}' not found in alert schema, skipping")
+                if require_all:
+                    return False
+                continue
+            
+            if field == 'topology_node' and (not val1 or val1 == "" or not val2 or val2 == ""):
+                if require_all:
+                    return False
+                continue
+            
+            if require_all and (val1 is None or val1 == "" or val2 is None or val2 == ""):
+                return False
+            
+            if val1 == val2:
+                matches.append(True)
+            else:
+                matches.append(False)
+        
+        if require_all:
+            return all(matches) and len(matches) == len(fields)
+        else:
+            return any(matches)
+    
     def _are_alerts_related(self, alert1: NormalizedAlert, alert2: NormalizedAlert) -> bool:
         """
-        Check if two alerts are related using balanced rule-based strategies.
+        Check if two alerts are related using dynamic rule-based strategies from YAML.
         
-        Reduced to 3 specific rules to allow embeddings to handle most grouping:
-        1. Same dedup_key (exact deduplication - highest priority)
-        2. Same entity + same class (entity-level incidents by class type)
-        3. Same tenant + same env + same region + same class (very specific tenant incidents)
-        
-        All other correlations will fall through to embedding-based grouping.
-        This ensures most grouping happens via embeddings while rules catch obvious cases.
+        Strategies are evaluated in priority order until a match is found.
         
         Args:
             alert1: First alert
@@ -286,69 +325,38 @@ class CorrelationService:
         Returns:
             True if alerts are related by rules
         """
-        # Strategy 1: Same dedup_key (exact deduplication - highest priority)
-        if alert1.dedup_key and alert2.dedup_key:
-            if alert1.dedup_key == alert2.dedup_key:
-                logger.debug(f"Alerts {alert1.id[:20]} and {alert2.id[:20]} related by dedup_key: {alert1.dedup_key}")
+        for strategy in self.strategies:
+            if self._matches_strategy(alert1, alert2, strategy):
+                strategy_name = strategy.get('name', 'unknown')
+                fields = strategy.get('fields', [])
+                field_values = [f"{f}={getattr(alert1, f, None)}" for f in fields]
+                logger.debug(
+                    f"Alerts {alert1.id[:20]} and {alert2.id[:20]} related by "
+                    f"{strategy_name}: {', '.join(field_values)}"
+                )
                 return True
         
-        # Strategy 2: Same entity + same class (entity-level incidents by class type)
-        # This groups alerts of the same class type on the same entity
-        if (alert1.entity and alert2.entity and
-            alert1.entity == alert2.entity and
-            alert1.class_type and alert2.class_type and
-            alert1.class_type == alert2.class_type):
-            logger.debug(f"Alerts {alert1.id[:20]} and {alert2.id[:20]} related by entity + class: {alert1.entity}/{alert1.class_type}")
-            return True
-        
-        # Strategy 3: Same tenant + same env + same region + same class
-        # This groups alerts of the same class type in the same tenant environment
-        # Very specific: requires all 4 fields to match
-        if (alert1.tenant and alert2.tenant and
-            alert1.tenant == alert2.tenant and
-            alert1.env and alert2.env and
-            alert1.env == alert2.env and
-            alert1.region and alert2.region and
-            alert1.region == alert2.region and
-            alert1.class_type and alert2.class_type and
-            alert1.class_type == alert2.class_type):
-            logger.debug(f"Alerts {alert1.id[:20]} and {alert2.id[:20]} related by tenant + env + region + class: {alert1.tenant}/{alert1.env}/{alert1.region}/{alert1.class_type}")
-            return True
-        
-        # All other cases fall through to embedding-based grouping
         return False
     
     def _get_grouping_strategy(self, group: List[NormalizedAlert]) -> str:
         """
         Identify which grouping strategy was used for a group.
         
-        Checks if group was matched via embeddings first, then falls back
-        to rule-based strategy detection.
         """
         if len(group) < 2:
             return "single"
         
-        # Check if this group was matched via embeddings
         group_id = id(group)
         if group_id in self._embedding_matched_groups:
             return "embedding_centroid"
         
-        # Otherwise, check rule-based strategies (only 3 strict rules now)
         alert1 = group[0]
         alert2 = group[1]
         
-        if alert1.dedup_key and alert2.dedup_key and alert1.dedup_key == alert2.dedup_key:
-            return "dedup_key"
-        if (alert1.entity and alert2.entity and alert1.entity == alert2.entity and
-            alert1.class_type and alert2.class_type and alert1.class_type == alert2.class_type):
-            return "entity_class"
-        if (alert1.tenant and alert2.tenant and alert1.tenant == alert2.tenant and
-            alert1.env and alert2.env and alert1.env == alert2.env and
-            alert1.region and alert2.region and alert1.region == alert2.region and
-            alert1.class_type and alert2.class_type and alert1.class_type == alert2.class_type):
-            return "tenant_env_region_class"
+        for strategy in self.strategies:
+            if self._matches_strategy(alert1, alert2, strategy):
+                return strategy.get('name', 'unknown')
         
-        # If we get here and it's a multi-alert group, it must have been embeddings
         return "embedding_centroid"
     
     def get_finalized_groups(self) -> List[List[NormalizedAlert]]:
@@ -360,7 +368,7 @@ class CorrelationService:
             are cleared from internal storage (to avoid duplicates).
         """
         finalized = self.finalized_groups.copy()
-        self.finalized_groups.clear()  # Clear after retrieval
+        self.finalized_groups.clear()  
         logger.info(f"Retrieved {len(finalized)} finalized groups for RCA processing")
         return finalized
     
@@ -374,7 +382,6 @@ class CorrelationService:
         Returns:
             Dict with state information (is_finalized, size, etc.)
         """
-        # Use the latest alert timestamp as current time to avoid timezone issues
         if group:
             current_time = max(a.timestamp for a in group)
         else:

@@ -1,0 +1,136 @@
+# Dark NOC - Rules Configuration
+# This file defines all deduplication and grouping rules.
+# Engineers can modify this file without changing any code.
+
+deduplication:
+  # Time window in minutes for deduplication
+  window_minutes: 5
+  
+  # Deduplication strategies (evaluated in priority order)
+  strategies:
+    - name: "dedup_key_match"
+      priority: 1
+      enabled: true
+      description: "Primary strategy: Match alerts with same dedup_key"
+      fields:
+        - dedup_key
+      match_type: "exact"
+      # All specified fields must match exactly
+    
+    - name: "source_metric_match"
+      priority: 2
+      enabled: true
+      description: "Fallback strategy: Match alerts with same source and metric"
+      fields:
+        - source
+        - metric
+      match_type: "exact"
+      # All specified fields must match exactly
+
+grouping:
+  # Time window in minutes for correlation/grouping
+  window_minutes: 10
+  
+  # Grouping strategies (evaluated in priority order)
+  # Only enabled strategies are used
+  strategies:
+    - name: "dedup_key_grouping"
+      priority: 1
+      enabled: true
+      description: "Group alerts with same deduplication key (highest priority)"
+      fields:
+        - dedup_key
+      match_type: "exact"
+      require_all_fields: true
+      # All specified fields must be non-empty and match exactly
+    
+    - name: "entity_class_grouping"
+      priority: 2
+      enabled: true
+      description: "Group alerts by entity and class type"
+      fields:
+        - entity
+        - class_type
+      match_type: "exact"
+      require_all_fields: true
+      # All specified fields must be non-empty and match exactly
+    
+    - name: "tenant_env_region_class_grouping"
+      priority: 3
+      enabled: true
+      description: "Group alerts by tenant, environment, region, and class type"
+      fields:
+        - tenant
+        - env
+        - region
+        - class_type
+      match_type: "exact"
+      require_all_fields: true
+      # All specified fields must be non-empty and match exactly
+    
+    # Additional grouping strategies (can be enabled/disabled as needed)
+    - name: "entity_group_grouping"
+      priority: 4
+      enabled: false
+      description: "Group alerts by entity and group category"
+      fields:
+        - entity
+        - group
+      match_type: "exact"
+      require_all_fields: true
+    
+    - name: "topology_node_class_grouping"
+      priority: 5
+      enabled: true
+      description: "Group alerts by topology node and class type"
+      fields:
+        - topology_node
+        - class_type
+      match_type: "exact"
+      require_all_fields: true
+      # Note: Empty topology_node values are excluded
+    
+    - name: "source_class_grouping"
+      priority: 6
+      enabled: false
+      description: "Group alerts by source and class type"
+      fields:
+        - source
+        - class_type
+      match_type: "exact"
+      require_all_fields: true
+    
+    - name: "region_group_grouping"
+      priority: 7
+      enabled: false
+      description: "Group alerts by region and group category"
+      fields:
+        - region
+        - group
+      match_type: "exact"
+      require_all_fields: true
+    
+    - name: "tenant_group_grouping"
+      priority: 8
+      enabled: false
+      description: "Group alerts by tenant and group category"
+      fields:
+        - tenant
+        - group
+      match_type: "exact"
+      require_all_fields: true
+    
+    - name: "tenant_env_region_grouping"
+      priority: 9
+      enabled: false
+      description: "Group alerts by tenant, environment, and region"
+      fields:
+        - tenant
+        - env
+        - region
+      match_type: "exact"
+      require_all_fields: true
+
+# ML-based grouping (embeddings) is handled separately in the code
+# and can be enabled/disabled via config.use_embeddings
+
