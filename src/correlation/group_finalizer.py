@@ -24,13 +24,10 @@ class GroupFinalizer:
         """
         self.rules = rules or self._load_default_rules()
         
-        # Track group state: group_id -> state dict
         self.group_states: Dict[str, Dict] = {}
         
-        # Track finalized groups separately (these won't accept new alerts)
         self.finalized_group_ids: set = set()
         
-        # Store finalized groups data
         self.finalized_groups_data: Dict[str, Dict] = {}
         
         logger.info(
@@ -77,7 +74,7 @@ class GroupFinalizer:
     def _check_severe_alerts_count_rule(self, group: List[NormalizedAlert], rule: Dict) -> Tuple[bool, str]:
         """Check if group has enough severe alerts."""
         threshold = rule.get('threshold', 3)
-        severity_levels = rule.get('severity_levels', [1, 2])  # default: critical, major
+        severity_levels = rule.get('severity_levels', [1, 2])  
         
         severe_count = 0
         for alert in group:
@@ -161,7 +158,6 @@ class GroupFinalizer:
             
             handler = rule_handlers[rule_name]
             
-            # Some handlers need current_time
             if rule_name in ['time_since_first_alert', 'inactivity_timeout']:
                 triggered, reason = handler(group, current_time, rule)
             else:
@@ -194,7 +190,6 @@ class GroupFinalizer:
         last_alert_time = max(a.timestamp for a in group)
         first_alert_time = min(a.timestamp for a in group)
         
-        # Check if already finalized
         if group_id in self.finalized_group_ids:
             state = self.finalized_groups_data.get(group_id, {})
             return {
@@ -209,7 +204,6 @@ class GroupFinalizer:
                 'first_seen': state.get('first_seen', first_alert_time),
             }
         
-        # Initialize group state if new
         if group_id not in self.group_states:
             self.group_states[group_id] = {
                 'first_seen': first_alert_time,
@@ -219,14 +213,12 @@ class GroupFinalizer:
                 'size_at_finalization': None
             }
         else:
-            # Update last alert time
             self.group_states[group_id]['last_alert_time'] = last_alert_time
         
         state = self.group_states[group_id]
         time_since_last = current_time - last_alert_time
         group_size = len(group)
         
-        # Evaluate finalization rules (OR logic)
         should_finalize, finalization_reason = self._evaluate_finalization_rules(group, current_time)
         
         if should_finalize and not state['is_finalized']:
@@ -234,7 +226,6 @@ class GroupFinalizer:
             state['finalization_reason'] = finalization_reason
             state['size_at_finalization'] = group_size
             
-            # Add to finalized set
             self.finalized_group_ids.add(group_id)
             self.finalized_groups_data[group_id] = {
                 'group_id': group_id,
@@ -290,14 +281,11 @@ class GroupFinalizer:
         for group in all_groups:
             group_id = self._get_group_id(group)
             
-            # Skip if already processed as finalized
             if group_id in self.finalized_group_ids:
-                # Check if this is a new finalization
                 if self.finalized_groups_data.get(group_id, {}).get('finalized_at') == current_time:
                     newly_finalized.append(group)
                 continue
             
-            # Evaluate finalization
             state = self.update_group_state(group, current_time)
             if state['is_finalized']:
                 newly_finalized.append(group)
@@ -326,7 +314,6 @@ class GroupFinalizer:
         
         group_id = self._get_group_id(group)
         
-        # If group is already finalized, reject new alerts
         if group_id in self.finalized_group_ids:
             logger.debug(
                 f"Rejecting alert {new_alert.id[:20]} for finalized group {group_id[:30]}"
@@ -358,7 +345,6 @@ class GroupFinalizer:
         
         for group_data in self.finalized_groups_data.values():
             reason = group_data.get('finalization_reason', 'unknown')
-            # Extract rule name from reason (format: "rule_name (details)")
             rule_name = reason.split('(')[0].strip() if '(' in reason else reason
             reason_counts[rule_name] = reason_counts.get(rule_name, 0) + 1
             total_alerts += group_data.get('size', 0)

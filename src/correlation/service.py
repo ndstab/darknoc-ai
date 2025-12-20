@@ -53,14 +53,11 @@ class CorrelationService:
                 logger.warning(f"Failed to initialize embedding service: {e}. Continuing without embeddings.")
                 self.use_embeddings = False
         
-        # Group finalization with rules from YAML
         finalization_rules = self.rule_loader.get_finalization_rules()
         self.finalizer = GroupFinalizer(rules=finalization_rules)
         
-        # Store finalized groups (for later processing by context builder/RCA)
         self.finalized_groups: List[List[NormalizedAlert]] = []
         
-        # Track all finalized groups persistently (even after retrieval)
         self.all_finalized_groups: List[List[NormalizedAlert]] = []
     
     def group_alerts(self, buffer: List[NormalizedAlert]) -> List[List[NormalizedAlert]]:
@@ -206,16 +203,12 @@ class CorrelationService:
         else:
             current_time = datetime.now()
         
-        # Get newly finalized groups
         newly_finalized = self.finalizer.get_finalized_groups(groups, current_time)
         
-        # Separate active groups from finalized ones
         active_groups = [g for g in groups if not self.finalizer.is_group_finalized(g)]
         
-        # Store newly finalized groups for retrieval
         self.finalized_groups.extend(newly_finalized)
         
-        # Also keep a persistent copy of all finalized groups
         self.all_finalized_groups.extend(newly_finalized)
         
         if newly_finalized:
@@ -226,7 +219,6 @@ class CorrelationService:
         for idx, group in enumerate(newly_finalized, 1):
             state = self.finalizer.update_group_state(group, current_time)
             
-            # Sort group by timestamp for accurate time range
             sorted_group = sorted(group, key=lambda a: a.timestamp)
             first_alert_time = state.get('first_alert_time', sorted_group[0].timestamp)
             last_alert_time = state.get('last_alert_time', sorted_group[-1].timestamp)
@@ -272,8 +264,7 @@ class CorrelationService:
     
     def _are_alerts_related_by_rules(self, alert1: NormalizedAlert, alert2: NormalizedAlert) -> bool:
         """
-        Check if two alerts are related using rule-based strategies only.
-        This is separated from embedding-based matching for clarity.
+        Check if two alerts are related using rule-based strategies only.   
         """
         return self._are_alerts_related(alert1, alert2)
     

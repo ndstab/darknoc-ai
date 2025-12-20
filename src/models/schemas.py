@@ -13,7 +13,6 @@ class NormalizedAlert(BaseModel):
     `data/synthetic-alerts-*.csv`.
     """
 
-    # Core identifiers
     id: str = Field(
         ...,
         description="Alert identifier from CSV",
@@ -24,22 +23,18 @@ class NormalizedAlert(BaseModel):
         description="Alert identifier (same as id)",
     )
 
-    # Time
     timestamp: datetime = Field(..., description="Alert timestamp (mapped from occurred_at)")
 
-    # Action type
     action: str = Field(
         ...,
         description="Alert action: trigger, update, or resolve",
     )
 
-    # Deduplication key
     dedup_key: str = Field(
         ...,
         description="Deduplication key for grouping similar alerts",
     )
 
-    # Normalized fields used by detection/correlation
     source: str = Field(
         ...,
         description="Source system/service (e.g., cache-redis, database-cluster)",
@@ -49,7 +44,6 @@ class NormalizedAlert(BaseModel):
         description="Metric or alert type (mapped from summary)",
     )
 
-    # Severity
     severity_level: str = Field(
         ...,
         description="Severity label (critical, error, warning, info)",
@@ -61,36 +55,25 @@ class NormalizedAlert(BaseModel):
         description="Normalized severity score (1-10), derived from severity_level",
     )
 
-    # Descriptive fields
     summary: str = Field(..., description="Alert summary/description")
     name: str = Field(..., description="Alert name (same as summary)")
     description: Optional[str] = Field(None, description="Alert description (same as summary)")
     status: str = Field(default="Open", description="Current status (derived from action)")
 
-    # Grouping and classification
     group: str = Field(..., description="Group category (e.g., security, database, infrastructure)")
     class_type: str = Field(..., alias="class", description="Class type (e.g., security, availability, performance, capacity, compliance)")
     entity: str = Field(..., description="Entity name (e.g., cache-redis-4, database-cluster-10)")
     tenant: str = Field(..., description="Tenant name (e.g., oscorp, wayne-enterprises)")
     env: str = Field(..., description="Environment (dev, prod, staging)")
 
-    # Topology and location
     topology_node: Optional[str] = Field(None, description="Topology node identifier")
     region: Optional[str] = Field(None, description="Geographic region (e.g., us-east-1, ap-south-1)")
 
-    # Tags
     tags: Optional[str] = Field(None, description="Semicolon-separated tags")
 
-    # Metric information
     metric_value: Optional[float] = Field(None, description="Metric value")
     metric_threshold: Optional[float] = Field(None, description="Metric threshold")
 
-    # Legacy fields for backward compatibility (optional)
-    category: Optional[str] = Field(None, description="Category (mapped from group for compatibility)")
-    technology: Optional[str] = Field(None, description="Technology (not in new schema, kept for compatibility)")
-    device_id: Optional[str] = Field(None, alias="deviceId", description="Device identifier (mapped from entity for compatibility)")
-    site_id: Optional[str] = Field(None, alias="siteId", description="Site identifier (not in new schema)")
-    customer_name: Optional[str] = Field(None, alias="customerName", description="Customer name (mapped from tenant for compatibility)")
 
     class Config:
         populate_by_name = True
@@ -142,7 +125,6 @@ class Incident(BaseModel):
         default_factory=datetime.now, description="Incident creation timestamp"
     )
 
-    # Optional aggregate fields derived from alerts
     max_severity: Optional[int] = Field(
         None, description="Maximum severity among alerts in the incident"
     )

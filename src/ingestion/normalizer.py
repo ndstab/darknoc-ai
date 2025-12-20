@@ -10,9 +10,9 @@ from src.core.logging import logger
 _SEVERITY_MAP = {
     "critical": 10,
     "error": 8,
-    "major": 8,  # Legacy support
+    "major": 8,  
     "warning": 3,
-    "minor": 5,  # Legacy support
+    "minor": 5,  
     "info": 1,
 }
 
@@ -22,7 +22,6 @@ def _parse_timestamp(value: Any) -> datetime:
     if isinstance(value, datetime):
         return value
     if isinstance(value, str):
-        # Handle ISO8601 with or without Z
         try:
             return datetime.fromisoformat(value.replace("Z", "+00:00"))
         except Exception:
@@ -46,7 +45,6 @@ def _to_float(value: Any) -> Optional[float]:
     if value is None:
         return None
     if isinstance(value, float):
-        # Check for NaN
         if math.isnan(value):
             return None
         return value
@@ -61,7 +59,7 @@ def _to_float(value: Any) -> Optional[float]:
 
 
 def _to_str_or_none(value: Any) -> Optional[str]:
-    """Convert CSV value to string or None, handling NaN values."""
+    """Convert CSV value to string or None."""
     if value is None:
         return None
     if isinstance(value, float) and math.isnan(value):
@@ -72,7 +70,7 @@ def _to_str_or_none(value: Any) -> Optional[str]:
 
 
 def _map_severity_level(level: Any) -> int:
-    """Map severity label (Critical/Major/Warning/...) to numeric score."""
+    """Map severity label to numeric score."""
     if not isinstance(level, str):
         return 1
     key = level.strip().lower()
@@ -103,21 +101,17 @@ def normalize_alert(raw_alert: Dict[str, Any]) -> Optional[NormalizedAlert]:
     - metric_threshold (metric threshold)
     """
     try:
-        # Parse timestamp from occurred_at
         timestamp = _parse_timestamp(raw_alert.get("occurred_at"))
 
-        # Map severity
         severity_level = str(raw_alert.get("severity") or "info").lower()
         severity_score = _map_severity_level(severity_level)
 
-        # Core identifiers
         alert_id = str(raw_alert.get("id") or "")
         summary = str(raw_alert.get("summary") or "")
         source = str(raw_alert.get("source") or "")
         dedup_key = str(raw_alert.get("dedup_key") or "")
         action = str(raw_alert.get("action") or "trigger").lower()
 
-        # Determine status from action
         status_map = {
             "trigger": "Open",
             "update": "Investigating",
@@ -125,64 +119,48 @@ def normalize_alert(raw_alert: Dict[str, Any]) -> Optional[NormalizedAlert]:
         }
         status = status_map.get(action, "Open")
 
-        # Group and class
         group = str(raw_alert.get("group") or "")
         class_type = str(raw_alert.get("class") or "")
 
-        # Entity and tenant
         entity = str(raw_alert.get("entity") or "")
         tenant = str(raw_alert.get("tenant") or "")
         env = str(raw_alert.get("env") or "")
 
-        # Topology and location
         topology_node = _to_str_or_none(raw_alert.get("topology_node"))
         region = _to_str_or_none(raw_alert.get("region"))
 
-        # Tags
         tags = _to_str_or_none(raw_alert.get("tags"))
 
-        # Metric values
         metric_value = _to_float(raw_alert.get("metric_value"))
         metric_threshold = _to_float(raw_alert.get("metric_threshold"))
 
         normalized = NormalizedAlert(
-            # Core IDs/time
             id=alert_id,
             alertId=alert_id,
             timestamp=timestamp,
-            # Action
             action=action,
-            # Deduplication
             dedup_key=dedup_key,
-            # Detection/correlation keys
             source=source,
-            metric=summary,  # Use summary as metric for detection
-            # Severity
+            metric=summary,  
             severity_level=severity_level,
             severity=severity_score,
-            # Descriptive
             summary=summary,
             name=summary,
             description=summary,
             status=status,
-            # Grouping and classification
             group=group,
             class_type=class_type,
             entity=entity,
             tenant=tenant,
             env=env,
-            # Topology and location
             topology_node=topology_node,
             region=region,
-            # Tags
             tags=tags,
-            # Metric information
             metric_value=metric_value,
             metric_threshold=metric_threshold,
-            # Legacy fields for backward compatibility
-            category=group,  # Map group to category for compatibility
-            deviceId=entity,  # Map entity to deviceId for compatibility
-            customerName=tenant,  # Map tenant to customerName for compatibility
+            category=group,  
+            deviceId=entity,  
+            customerName=tenant,  
         )
 
         return normalized

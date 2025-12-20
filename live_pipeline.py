@@ -29,20 +29,18 @@ class GroupTracker:
     
     def __init__(self):
         self.group_id_counter = 0
-        self.group_mapping: Dict[int, str] = {}  # group_index -> group_id
-        self.group_names: Dict[str, str] = {}  # group_id -> group_name
-        self.group_sizes: Dict[str, int] = {}  # group_id -> size
-        self.group_severities: Dict[str, Set[int]] = defaultdict(set)  # group_id -> severity levels
-        self.group_categories: Dict[str, Set[str]] = defaultdict(set)  # group_id -> categories
-        self.group_technologies: Dict[str, Set[str]] = defaultdict(set)  # group_id -> technologies
-        self.group_sites: Dict[str, Set[str]] = defaultdict(set)  # group_id -> sites
-        self.group_first_seen: Dict[str, datetime] = {}  # group_id -> first alert timestamp
-        self.group_last_seen: Dict[str, datetime] = {}  # group_id -> last alert timestamp
-        self.alert_to_group: Dict[str, str] = {}  # alert_id -> group_id
-        self.group_strategies: Dict[str, str] = {}  # group_id -> grouping strategy
-        
-        # Track finalized groups separately
-        self.finalized_groups: Dict[str, Dict] = {}  # group_id -> finalization info
+        self.group_mapping: Dict[int, str] = {}  
+        self.group_names: Dict[str, str] = {}  
+        self.group_sizes: Dict[str, int] = {}  
+        self.group_severities: Dict[str, Set[int]] = defaultdict(set)  
+        self.group_categories: Dict[str, Set[str]] = defaultdict(set)  
+        self.group_technologies: Dict[str, Set[str]] = defaultdict(set)  
+        self.group_sites: Dict[str, Set[str]] = defaultdict(set)  
+        self.group_first_seen: Dict[str, datetime] = {}  
+        self.group_last_seen: Dict[str, datetime] = {}  
+        self.alert_to_group: Dict[str, str] = {}  
+        self.group_strategies: Dict[str, str] = {}  
+        self.finalized_groups: Dict[str, Dict] = {}  
         self.finalized_group_ids: Set[str] = set()
         
     def _generate_group_id(self, group_index: int = None) -> str:
@@ -55,16 +53,12 @@ class GroupTracker:
     
     def update_groups(self, groups: List[List[NormalizedAlert]], correlation_service) -> None:
         """Update tracking based on current group state."""
-        # Don't reset mappings - keep existing alert_to_group mappings
-        # Only update groups that are currently active
         new_group_mapping = {}
         
         for idx, group in enumerate(groups):
             if not group:
                 continue
                 
-            # Check if this is an existing group by looking at alert IDs
-            # Use the most common group_id among alerts in this group
             group_id = None
             group_id_counts = {}
             for alert in group:
@@ -72,25 +66,20 @@ class GroupTracker:
                     existing_group_id = self.alert_to_group[alert.id]
                     group_id_counts[existing_group_id] = group_id_counts.get(existing_group_id, 0) + 1
             
-            # Use the most common group_id, or create a new one
             if group_id_counts:
                 group_id = max(group_id_counts.items(), key=lambda x: x[1])[0]
             else:
-                # New group - generate unique ID
                 group_id = self._generate_group_id()
                 self.group_first_seen[group_id] = group[0].timestamp
             
             new_group_mapping[idx] = group_id
             
-            # Update group tracking - ensure all alerts in group point to same group_id
             for alert in group:
                 self.alert_to_group[alert.id] = group_id
             
-            # Update group statistics
             self.group_sizes[group_id] = len(group)
             self.group_last_seen[group_id] = group[-1].timestamp if group else datetime.now()
             
-            # Track characteristics
             for alert in group:
                 self.group_severities[group_id].add(alert.severity_level)
                 if alert.group:
@@ -100,10 +89,8 @@ class GroupTracker:
                 if alert.entity:
                     self.group_sites[group_id].add(alert.entity)
             
-            # Generate/update group name
             self.group_names[group_id] = _get_group_name(group, group[0])
             
-            # Store grouping strategy
             if len(group) > 1:
                 self.group_strategies[group_id] = correlation_service._get_grouping_strategy(group)
             else:
@@ -170,7 +157,6 @@ class GroupTracker:
         finalized_sizes = [self.group_sizes[gid] for gid in self.finalized_group_ids if gid in self.group_sizes]
         active_sizes = [self.group_sizes[gid] for gid in all_groups if gid not in self.finalized_group_ids]
         
-        # Count finalization reasons
         finalization_reasons = {}
         for fg in self.finalized_groups.values():
             reason = fg.get('finalization_reason', 'unknown')
@@ -213,13 +199,11 @@ class GroupTracker:
         print(f"  Standalone Alerts (size=1): {stats['singleton_groups']}")
         print(f"  Multi-Alert Groups (size>1): {stats['multi_alert_groups']}")
         
-        # Print finalization reasons
         if stats['finalization_reasons']:
             print(f"\nFinalization Reasons (OR logic - any rule triggers finalization):")
             for reason, count in sorted(stats['finalization_reasons'].items(), key=lambda x: -x[1]):
                 print(f"  {reason}: {count} groups")
         
-        # Print FINALIZED groups section
         if self.finalized_groups:
             print(f"\n" + "-" * 100)
             print(f"FINALIZED GROUPS ({len(self.finalized_groups)} total)")
@@ -233,7 +217,7 @@ class GroupTracker:
                 reverse=True
             )
             
-            for fg in sorted_finalized[:15]:  # Show top 15
+            for fg in sorted_finalized[:15]:  
                 gid = fg.get('group_id', 'Unknown')
                 name = fg.get('name', 'Unknown')[:29]
                 size = fg.get('size', 0)
@@ -244,7 +228,6 @@ class GroupTracker:
             if len(sorted_finalized) > 15:
                 print(f"  ... and {len(sorted_finalized) - 15} more finalized groups")
         
-        # Print top 10 largest groups (all groups)
         print(f"\n" + "-" * 100)
         print(f"Top 10 Largest Groups (All):")
         print(f"{'Group ID':<12} {'Group Name':<30} {'Size':<6} {'Status':<12} {'Severities':<15} {'Sites':<20}")
@@ -263,7 +246,6 @@ class GroupTracker:
             sites = ','.join(sorted(self.group_sites.get(gid, set())))[:19]
             print(f"{gid:<12} {name:<30} {size:<6} {status:<12} {severities:<15} {sites:<20}")
         
-        # Distribution by size
         print(f"\nGroup Size Distribution:")
         size_dist = defaultdict(int)
         for size in self.group_sizes.values():
@@ -284,14 +266,12 @@ class GroupTracker:
             if range_str in size_dist:
                 print(f"  Size {range_str:>6}: {size_dist[range_str]} groups")
         
-        # Severity distribution across groups
         print(f"\nSeverity Distribution Across Groups:")
         severity_counts = defaultdict(int)
         for severities in self.group_severities.values():
             for sev in severities:
                 severity_counts[sev] += 1
         
-        # Map both string and int severity levels to display names
         sev_name_map = {
             1: 'Critical', 2: 'Major', 3: 'Minor', 4: 'Warning', 5: 'Info',
             'critical': 'Critical', 'major': 'Major', 'minor': 'Minor', 
@@ -319,49 +299,39 @@ def _get_group_name(group: List[NormalizedAlert], alert: NormalizedAlert) -> str
     if len(group) == 1:
         return "Standalone"
     
-    # Try to identify grouping strategy and create name
     first = group[0]
     
-    # Dedup key group
     if first.dedup_key and alert.dedup_key and first.dedup_key == alert.dedup_key:
         return f"Dedup-{first.dedup_key[:20]}"
     
-    # Entity + Class group
     if (first.entity and alert.entity and first.entity == alert.entity and
             first.class_type == alert.class_type):
         return f"{first.entity}-{first.class_type}"
     
-    # Entity + Group group
     if (first.entity and alert.entity and first.entity == alert.entity and
             first.group == alert.group):
         return f"{first.entity}-{first.group}"
     
-    # Tenant + Env + Region group
     if (first.tenant and alert.tenant and first.tenant == alert.tenant and
             first.env == alert.env and first.region and alert.region and
             first.region == alert.region):
         return f"{first.tenant}-{first.env}-{first.region}"
     
-    # Topology Node + Class group
     if (first.topology_node and alert.topology_node and
             first.topology_node == alert.topology_node and first.topology_node != "" and
             first.class_type == alert.class_type):
         return f"{first.topology_node}-{first.class_type}"
     
-    # Source + Class group
     if (first.source == alert.source and first.class_type == alert.class_type):
         return f"{first.source}-{first.class_type}"
     
-    # Region + Group group
     if (first.region and alert.region and first.region == alert.region and
             first.group == alert.group):
         return f"{first.region}-{first.group}"
     
-    # Tenant + Group group
     if (first.tenant == alert.tenant and first.group == alert.group):
         return f"{first.tenant}-{first.group}"
     
-    # Default: use first alert's characteristics
     return f"{first.group}-{first.class_type}-{len(group)}alerts"
 
 
@@ -391,17 +361,14 @@ def run_live_pipeline(
     alert_count = 0
     duplicate_count = 0
     
-    # Setup log file
     if log_file is None:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         log_file = f"logs/pipeline_log_{timestamp}.csv"
     
-    # Create logs directory if it doesn't exist
     log_dir = os.path.dirname(log_file)
     if log_dir and not os.path.exists(log_dir):
         os.makedirs(log_dir)
     
-    # Initialize CSV log file
     csv_file = open(log_file, 'w', newline='', encoding='utf-8')
     csv_writer = csv.writer(csv_file)
     csv_writer.writerow([
@@ -447,7 +414,6 @@ def run_live_pipeline(
         if is_dup:
             duplicate_count += 1
             
-            # Log duplicate to CSV
             csv_writer.writerow([
                 alert.timestamp.isoformat(),
                 alert.id,
@@ -461,7 +427,7 @@ def run_live_pipeline(
                 '',  # Group_Name
                 '',  # Group_Size
                 '',  # Grouping_Strategy
-                len(tracker.group_sizes),  # Total_Groups_At_Time
+                len(tracker.group_sizes), 
                 alert.tenant,
                 alert.env,
                 alert.region or '',
@@ -482,41 +448,32 @@ def run_live_pipeline(
         else:
             processed.append(alert)
             
-            # Re-run correlation on all non-duplicate alerts seen so far
             groups = correlation.group_alerts(processed)
             
-            # Update tracking with active groups first
             tracker.update_groups(groups, correlation)
             
-            # Get finalized groups and track them (they're already removed from active groups)
             finalized_groups = correlation.get_finalized_groups()
             if finalized_groups:
-                # Add finalized groups to tracking (only if not already tracked)
                 for group in finalized_groups:
                     if not group:
                         continue
                     
-                    # Check if any alert in this finalized group is already tracked
                     group_id = None
                     for alert_in_group in group:
                         if alert_in_group.id in tracker.alert_to_group:
                             group_id = tracker.alert_to_group[alert_in_group.id]
                             break
                     
-                    # Only create new group if not already tracked
                     if group_id is None:
                         group_id = tracker._generate_group_id()
                         tracker.group_first_seen[group_id] = group[0].timestamp
                         
-                        # Update tracking for finalized groups
                         for alert_in_group in group:
                             tracker.alert_to_group[alert_in_group.id] = group_id
                         
-                        # Store the size at finalization
                         tracker.group_sizes[group_id] = len(group)
                         tracker.group_last_seen[group_id] = group[-1].timestamp if group else datetime.now()
                         
-                        # Track characteristics
                         for alert_in_group in group:
                             tracker.group_severities[group_id].add(alert_in_group.severity_level)
                             if alert_in_group.group:
@@ -526,31 +483,25 @@ def run_live_pipeline(
                             if alert_in_group.entity:
                                 tracker.group_sites[group_id].add(alert_in_group.entity)
                         
-                        # Generate group name
-                        tracker.group_names[group_id] = _get_group_name(group, group[0])
+                            tracker.group_names[group_id] = _get_group_name(group, group[0])
                         
-                        # Store grouping strategy
                         if len(group) > 1:
                             tracker.group_strategies[group_id] = correlation._get_grouping_strategy(group)
                         else:
                             tracker.group_strategies[group_id] = "single"
                     else:
-                        # Group already tracked, just update size if needed (shouldn't happen for finalized groups)
                         if len(group) > tracker.group_sizes.get(group_id, 0):
                             tracker.group_sizes[group_id] = len(group)
                     
-                    # Get finalization reason from the correlation service
                     group_state = correlation.get_group_state(group)
                     finalization_reason = group_state.get('finalization_reason', 'unknown')
                     
-                    # Mark the group as finalized in the tracker
                     tracker.mark_group_finalized(
                         group_id, 
                         finalization_reason,
                         alert.timestamp
                     )
             
-            # Get group info for this alert
             group_info = tracker.get_group_info(alert.id)
             total_groups = len(tracker.group_sizes)
             
@@ -566,7 +517,6 @@ def run_live_pipeline(
                 group_info = None
                 group_strategy = 'standalone'
             
-            # Log to CSV
             csv_writer.writerow([
                 alert.timestamp.isoformat(),
                 alert.id,
@@ -598,7 +548,6 @@ def run_live_pipeline(
                 f"{group_display}"
             )
         
-        # Print interval statistics
         if alert_count % print_interval == 0:
             stats = tracker.get_summary_stats()
             print(f"\n--- Progress: {alert_count} alerts processed | "
@@ -607,14 +556,11 @@ def run_live_pipeline(
                   f"{stats['total_groups']} groups | "
                   f"Avg size: {stats['avg_group_size']:.1f} ---\n")
         
-        # Simulate real-time streaming
         if sleep_seconds > 0:
             time.sleep(sleep_seconds)
     
-    # Close CSV file
     csv_file.close()
     
-    # Final summary
     print("\n" + "=" * 150)
     logger.info(
         f"Live pipeline finished: processed={len(processed)} unique alerts "
@@ -622,7 +568,6 @@ def run_live_pipeline(
     )
     logger.info(f"Log file saved to: {log_file}")
     
-    # Print detailed group summary
     tracker.print_summary()
 
 
@@ -635,7 +580,7 @@ if __name__ == "__main__":
     run_live_pipeline(
         max_alerts=2000,
         sleep_seconds=0,
-        show_duplicates=False,  # Set to True to see duplicate alerts
+        show_duplicates=False,  
         print_interval=200
     )
     

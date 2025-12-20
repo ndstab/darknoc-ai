@@ -22,7 +22,6 @@ def load_topology(
     G = nx.DiGraph()
     
     try:
-        # Load nodes
         if not os.path.exists(nodes_file):
             logger.warning(f"Nodes file not found: {nodes_file}, creating empty topology")
             return G
@@ -30,7 +29,6 @@ def load_topology(
         nodes_df = pd.read_csv(nodes_file)
         logger.info(f"Loading {len(nodes_df)} nodes from {nodes_file}")
         
-        # Add nodes with attributes
         for _, row in nodes_df.iterrows():
             node_id = str(row['topology_node_id'])
             attributes = {
@@ -45,7 +43,6 @@ def load_topology(
             }
             G.add_node(node_id, **attributes)
         
-        # Load edges
         if not os.path.exists(edges_file):
             logger.warning(f"Edges file not found: {edges_file}, topology will have no edges")
             return G
@@ -53,14 +50,12 @@ def load_topology(
         edges_df = pd.read_csv(edges_file)
         logger.info(f"Loading {len(edges_df)} edges from {edges_file}")
         
-        # Add edges with attributes
         for _, row in edges_df.iterrows():
             src = str(row['src'])
             dst = str(row['dst'])
             rel_type = str(row['rel_type']) if pd.notna(row['rel_type']) else None
             rel_weight = float(row['rel_weight']) if pd.notna(row['rel_weight']) else 1.0
             
-            # Only add edge if both nodes exist
             if src in G and dst in G:
                 G.add_edge(src, dst, rel_type=rel_type, weight=rel_weight)
             else:

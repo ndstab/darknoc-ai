@@ -5,13 +5,11 @@ from src.api.routers import router
 from src.core.config import settings
 from src.core.logging import logger
 
-# Create FastAPI app
 app = FastAPI(
     title=settings.api_title,
     version=settings.api_version
 )
 
-# Add CORS middleware
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -20,7 +18,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Include routers
 app.include_router(router, prefix="/api/v1", tags=["api"])
 
 

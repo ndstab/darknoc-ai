@@ -71,8 +71,6 @@ class RCAService:
         """
         logger.info("Generating RCA narrative (mock)")
         
-        # Mock LLM response
-        # In production, this would call an actual LLM API
         narrative = (
             "Mock RCA: Analysis of the incident indicates that multiple alerts "
             "were correlated based on time and topology. The root cause appears "

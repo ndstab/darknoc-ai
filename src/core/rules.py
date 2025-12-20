@@ -18,7 +18,6 @@ class RuleLoader:
             rules_file_path: Path to rules YAML file. If None, uses default from config.
         """
         if rules_file_path is None:
-            # Default to config/rules.yaml relative to project root
             project_root = Path(__file__).parent.parent.parent
             rules_file_path = project_root / "config" / "rules.yaml"
         
@@ -55,25 +54,21 @@ class RuleLoader:
         if 'grouping' not in self._rules:
             raise ValueError("Rules file must contain 'grouping' section")
         
-        # Validate deduplication section
         dedup = self._rules['deduplication']
         if 'window_minutes' not in dedup:
             raise ValueError("Deduplication section must have 'window_minutes'")
         if 'strategies' not in dedup:
             raise ValueError("Deduplication section must have 'strategies'")
         
-        # Validate grouping section
         grouping = self._rules['grouping']
         if 'window_minutes' not in grouping:
             raise ValueError("Grouping section must have 'window_minutes'")
         if 'strategies' not in grouping:
             raise ValueError("Grouping section must have 'strategies'")
         
-        # Validate strategies
         self._validate_strategies(dedup['strategies'], 'deduplication')
         self._validate_strategies(grouping['strategies'], 'grouping')
         
-        # Validate finalization section (optional - will use defaults if missing)
         if 'finalization' in self._rules:
             self._validate_finalization_rules(self._rules['finalization'])
     
@@ -94,7 +89,6 @@ class RuleLoader:
                         f"{section}.strategies[{idx}] missing required field: {field}"
                     )
             
-            # Check for duplicate priorities
             priority = strategy['priority']
             if priority in priorities:
                 raise ValueError(
@@ -102,13 +96,11 @@ class RuleLoader:
                 )
             priorities.add(priority)
             
-            # Validate fields
             if not isinstance(strategy['fields'], list) or len(strategy['fields']) == 0:
                 raise ValueError(
                     f"{section}.strategies[{idx}].fields must be a non-empty list"
                 )
             
-            # Validate enabled is boolean
             if not isinstance(strategy['enabled'], bool):
                 raise ValueError(
                     f"{section}.strategies[{idx}].enabled must be a boolean"
@@ -143,7 +135,6 @@ class RuleLoader:
                     f"Valid names: {valid_rule_names}"
                 )
             
-            # Validate rule-specific fields
             if name == 'max_size' and 'threshold' not in rule:
                 raise ValueError(f"finalization.rules[{idx}] (max_size) requires 'threshold'")
             
@@ -197,7 +188,6 @@ class RuleLoader:
             List of enabled finalization rule dictionaries
         """
         if 'finalization' not in self._rules:
-            # Return default rules if not configured
             return [
                 {'name': 'max_size', 'enabled': True, 'threshold': 100},
                 {'name': 'inactivity_timeout', 'enabled': True, 'threshold_minutes': 15}
@@ -232,7 +222,6 @@ class RuleLoader:
         return strategy.get('name', 'unknown')
 
 
-# Global rule loader instance (lazy initialization)
 _rule_loader: Optional[RuleLoader] = None
 
 

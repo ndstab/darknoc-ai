@@ -22,10 +22,9 @@ class EmbeddingService:
         self.model = SentenceTransformer(model_name)
         self.model_name = model_name
         
-        # In-memory caches
-        self.embedding_cache: Dict[str, np.ndarray] = {}  # alert_id -> embedding
-        self.group_centroids: Dict[str, np.ndarray] = {}  # group_signature -> centroid
-        self.group_signatures: Dict[str, str] = {}  # group_id -> signature (for cache invalidation)
+        self.embedding_cache: Dict[str, np.ndarray] = {}  
+        self.group_centroids: Dict[str, np.ndarray] = {}  
+        self.group_signatures: Dict[str, str] = {}  
     
     def generate_embedding(self, alert: NormalizedAlert) -> np.ndarray:
         """
@@ -40,11 +39,9 @@ class EmbeddingService:
         Returns:
             Normalized embedding vector (numpy array)
         """
-        # Check cache first
         if alert.id in self.embedding_cache:
             return self.embedding_cache[alert.id]
         
-        # Create text representation
         text_parts = [
             alert.summary or "",
             f"source: {alert.source}",
@@ -53,7 +50,6 @@ class EmbeddingService:
             f"group: {alert.group}",
         ]
         
-        # Add optional fields if available
         if alert.tenant:
             text_parts.append(f"tenant: {alert.tenant}")
         if alert.region:
@@ -63,7 +59,6 @@ class EmbeddingService:
         
         text = " | ".join(text_parts)
         
-        # Generate embedding
         embedding = self.model.encode(text, normalize_embeddings=True, show_progress_bar=False)
         self.embedding_cache[alert.id] = embedding
         
@@ -82,7 +77,7 @@ class EmbeddingService:
             Group signature string
         """
         alert_ids = sorted([alert.id for alert in group])
-        return f"{len(group)}-{'-'.join(alert_ids[:5])}"  # Use first 5 IDs for signature
+        return f"{len(group)}-{'-'.join(alert_ids[:5])}"  
     
     def compute_group_centroid(self, group: List[NormalizedAlert]) -> np.ndarray:
         """
@@ -98,28 +93,22 @@ class EmbeddingService:
         if not group:
             raise ValueError("Cannot compute centroid for empty group")
         
-        # Create group signature for caching
         group_signature = self._create_group_signature(group)
         
-        # Check cache
         if group_signature in self.group_centroids:
             return self.group_centroids[group_signature]
         
-        # Compute average of all alert embeddings
         embeddings = []
         for alert in group:
             embedding = self.generate_embedding(alert)
             embeddings.append(embedding)
         
-        # Compute centroid (mean)
         centroid = np.mean(embeddings, axis=0)
         
-        # Normalize centroid
         norm = np.linalg.norm(centroid)
         if norm > 0:
             centroid = centroid / norm
         
-        # Cache centroid
         self.group_centroids[group_signature] = centroid
         
         logger.debug(
@@ -146,7 +135,6 @@ class EmbeddingService:
         emb1 = self.generate_embedding(alert1)
         emb2 = self.generate_embedding(alert2)
         
-        # Cosine similarity (dot product since embeddings are normalized)
         similarity = float(np.dot(emb1, emb2))
         return similarity
     
@@ -182,7 +170,6 @@ class EmbeddingService:
         method_used = ""
         
         if use_centroid:
-            # Fast centroid-based approach: O(G) where G = number of groups
             for group in existing_groups:
                 try:
                     centroid = self.compute_group_centroid(group)
@@ -197,8 +184,6 @@ class EmbeddingService:
                     continue
         
         else:
-            # Pairwise approach: O(G × N) where N = average group size
-            # More accurate but slower - finds max similarity with any alert in group
             for group in existing_groups:
                 max_similarity = 0.0
                 

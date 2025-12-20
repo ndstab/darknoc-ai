@@ -12,13 +12,11 @@ from src.core.logging import logger
 
 router = APIRouter()
 
-# Initialize services
 detection_service = DetectionService()
 correlation_service = CorrelationService()
 context_builder = ContextBuilder()
 rca_service = RCAService()
 
-# In-memory storage (in production, use a database)
 active_alerts_buffer: List[NormalizedAlert] = []
 incidents: List[Incident] = []
 
@@ -35,7 +33,6 @@ async def ingest_alert(alert: NormalizedAlert):
     4. RCA generation
     """
     try:
-        # Step 1: Detection (deduplication)
         is_duplicate, processed_alert = detection_service.process_alert(alert)
         
         if is_duplicate:
@@ -45,16 +42,12 @@ async def ingest_alert(alert: NormalizedAlert):
                 "message": "Alert was identified as a duplicate and filtered"
             }
         
-        # Add to active buffer
         active_alerts_buffer.append(processed_alert)
         
-        # Step 2: Correlation (grouping)
         alert_groups = correlation_service.group_alerts(active_alerts_buffer)
         
-        # Step 3 & 4: Build incidents and generate RCA for new groups
         new_incidents = []
         for group in alert_groups:
-            # Check if we already have an incident for this group
             group_ids = {a.id for a in group}
             existing_incident = None
             for incident in incidents:
@@ -64,9 +57,7 @@ async def ingest_alert(alert: NormalizedAlert):
                     break
             
             if not existing_incident:
-                # Build incident
                 incident = context_builder.build_incident(group)
-                # Generate RCA
                 incident = rca_service.process_incident(incident)
                 incidents.append(incident)
                 new_incidents.append(incident)
@@ -148,10 +139,8 @@ async def ingest_alerts_batch(alerts: List[NormalizedAlert]):
         else:
             duplicate_count += 1
     
-    # Re-correlate all alerts after batch
     alert_groups = correlation_service.group_alerts(active_alerts_buffer)
     
-    # Build incidents for new groups
     for group in alert_groups:
         incident = context_builder.build_incident(group)
         incident = rca_service.process_incident(incident)

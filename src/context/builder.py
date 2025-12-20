@@ -40,13 +40,11 @@ class ContextBuilder:
         logger.info(f"BUILDING CONTEXT for group with {len(incident_group)} alerts")
         logger.info(f"=" * 80)
         
-        # Sort alerts by timestamp for timeline analysis
         sorted_alerts = sorted(incident_group, key=lambda a: a.timestamp)
         first_alert = sorted_alerts[0]
         last_alert = sorted_alerts[-1]
         time_span = (last_alert.timestamp - first_alert.timestamp).total_seconds()
         
-        # Extract topology nodes and build subgraph
         entities = [alert.entity or alert.source for alert in sorted_alerts if alert.entity or alert.source]
         sources = [alert.source for alert in sorted_alerts if alert.source]
         relevant_nodes = set(entities + sources)
@@ -56,7 +54,6 @@ class ContextBuilder:
         logger.info(f"  Extracted {len(relevant_nodes)} unique topology nodes")
         logger.info(f"  Topology subgraph: {subgraph.number_of_nodes()} nodes, {subgraph.number_of_edges()} edges")
         
-        # Calculate severity distribution
         severity_dist = defaultdict(int)
         severity_level_dist = defaultdict(int)
         for alert in sorted_alerts:
@@ -66,11 +63,9 @@ class ContextBuilder:
         max_severity = max([alert.severity for alert in sorted_alerts])
         critical_alerts = [a for a in sorted_alerts if a.severity <= 2]
         
-        # Identify first alerts by severity (potential root causes)
         first_critical = critical_alerts[0] if critical_alerts else None
-        first_high_severity = [a for a in sorted_alerts if a.severity <= 3][:3]  # First 3 high severity
+        first_high_severity = [a for a in sorted_alerts if a.severity <= 3][:3]  
         
-        # Group alerts by source/entity to identify affected components
         alerts_by_source = defaultdict(list)
         alerts_by_entity = defaultdict(list)
         for alert in sorted_alerts:
@@ -79,21 +74,18 @@ class ContextBuilder:
             if alert.entity:
                 alerts_by_entity[alert.entity].append(alert)
         
-        # Sort alerts within each group by timestamp
         for source in alerts_by_source:
             alerts_by_source[source].sort(key=lambda a: a.timestamp)
         for entity in alerts_by_entity:
             alerts_by_entity[entity].sort(key=lambda a: a.timestamp)
         
-        # Extract unique values for context
         unique_tenants = list(set([alert.tenant for alert in sorted_alerts if alert.tenant]))
         unique_envs = list(set([alert.env for alert in sorted_alerts if alert.env]))
         unique_regions = list(set([alert.region for alert in sorted_alerts if alert.region]))
         unique_metrics = list(set([alert.metric for alert in sorted_alerts if alert.metric]))
         
-        # Build timeline of key events
         timeline = []
-        for alert in sorted_alerts[:10]:  # First 10 alerts for timeline
+        for alert in sorted_alerts[:10]:  
             timeline.append({
                 "timestamp": alert.timestamp.isoformat(),
                 "source": alert.source,
@@ -104,9 +96,7 @@ class ContextBuilder:
                 "summary": alert.summary
             })
         
-        # Build context dictionary optimized for RCA
         context = {
-            # Core incident info
             "alert_count": len(sorted_alerts),
             "time_range": {
                 "start": first_alert.timestamp.isoformat(),
@@ -115,7 +105,6 @@ class ContextBuilder:
                 "span_minutes": round(time_span / 60, 2)
             },
             
-            # Severity analysis (critical for RCA)
             "severity": {
                 "max_severity": max_severity,
                 "distribution": dict(severity_dist),
@@ -130,7 +119,6 @@ class ContextBuilder:
                 } if first_critical else None
             },
             
-            # First alerts (potential root causes)
             "first_alerts": [
                 {
                     "timestamp": a.timestamp.isoformat(),
@@ -144,10 +132,8 @@ class ContextBuilder:
                 for a in first_high_severity
             ],
             
-            # Timeline of key events
             "timeline": timeline,
             
-            # Affected components
             "affected_components": {
                 "sources": {
                     source: {
@@ -167,7 +153,6 @@ class ContextBuilder:
                 }
             },
             
-            # Scope
             "scope": {
                 "tenants": unique_tenants,
                 "environments": unique_envs,
@@ -175,7 +160,6 @@ class ContextBuilder:
                 "metrics": unique_metrics
             },
             
-            # Topology (for dependency analysis)
             "topology": {
                 "nodes": list(subgraph.nodes()),
                 "edges": list(subgraph.edges()),
@@ -184,7 +168,6 @@ class ContextBuilder:
                 "adjacency": {str(node): list(subgraph.neighbors(node)) for node in subgraph.nodes()}
             },
             
-            # Key metrics with values (for threshold analysis)
             "metrics_with_values": [
                 {
                     "metric": alert.metric,
@@ -197,7 +180,7 @@ class ContextBuilder:
                 }
                 for alert in sorted_alerts
                 if alert.metric_value is not None and alert.metric_threshold is not None
-            ][:20]  # Limit to first 20 to avoid overwhelming context
+            ][:20]  
         }
         
         logger.info(f"  Context Summary:")
