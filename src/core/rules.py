@@ -72,6 +72,10 @@ class RuleLoader:
         # Validate strategies
         self._validate_strategies(dedup['strategies'], 'deduplication')
         self._validate_strategies(grouping['strategies'], 'grouping')
+        
+        # Validate finalization section (optional - will use defaults if missing)
+        if 'finalization' in self._rules:
+            self._validate_finalization_rules(self._rules['finalization'])
     
     def _validate_strategies(self, strategies: List[Dict], section: str) -> None:
         """Validate strategy definitions."""
@@ -110,6 +114,51 @@ class RuleLoader:
                     f"{section}.strategies[{idx}].enabled must be a boolean"
                 )
     
+    def _validate_finalization_rules(self, finalization: Dict) -> None:
+        """Validate finalization rules section."""
+        if 'rules' not in finalization:
+            raise ValueError("Finalization section must have 'rules'")
+        
+        rules = finalization['rules']
+        if not isinstance(rules, list):
+            raise ValueError("finalization.rules must be a list")
+        
+        valid_rule_names = {'max_size', 'severe_alerts_count', 'time_since_first_alert', 'inactivity_timeout'}
+        
+        for idx, rule in enumerate(rules):
+            if not isinstance(rule, dict):
+                raise ValueError(f"finalization.rules[{idx}] must be a dictionary")
+            
+            required_fields = ['name', 'enabled']
+            for field in required_fields:
+                if field not in rule:
+                    raise ValueError(
+                        f"finalization.rules[{idx}] missing required field: {field}"
+                    )
+            
+            name = rule['name']
+            if name not in valid_rule_names:
+                raise ValueError(
+                    f"finalization.rules[{idx}] has invalid name: {name}. "
+                    f"Valid names: {valid_rule_names}"
+                )
+            
+            # Validate rule-specific fields
+            if name == 'max_size' and 'threshold' not in rule:
+                raise ValueError(f"finalization.rules[{idx}] (max_size) requires 'threshold'")
+            
+            if name == 'severe_alerts_count':
+                if 'threshold' not in rule:
+                    raise ValueError(f"finalization.rules[{idx}] (severe_alerts_count) requires 'threshold'")
+                if 'severity_levels' not in rule:
+                    raise ValueError(f"finalization.rules[{idx}] (severe_alerts_count) requires 'severity_levels'")
+            
+            if name == 'time_since_first_alert' and 'threshold_minutes' not in rule:
+                raise ValueError(f"finalization.rules[{idx}] (time_since_first_alert) requires 'threshold_minutes'")
+            
+            if name == 'inactivity_timeout' and 'threshold_minutes' not in rule:
+                raise ValueError(f"finalization.rules[{idx}] (inactivity_timeout) requires 'threshold_minutes'")
+    
     def get_deduplication_window(self) -> int:
         """Get deduplication window in minutes."""
         return self._rules['deduplication']['window_minutes']
@@ -139,6 +188,39 @@ class RuleLoader:
         strategies = self._rules['grouping']['strategies']
         enabled = [s for s in strategies if s.get('enabled', False)]
         return sorted(enabled, key=lambda x: x['priority'])
+    
+    def get_finalization_rules(self) -> List[Dict[str, Any]]:
+        """
+        Get enabled finalization rules.
+        
+        Returns:
+            List of enabled finalization rule dictionaries
+        """
+        if 'finalization' not in self._rules:
+            # Return default rules if not configured
+            return [
+                {'name': 'max_size', 'enabled': True, 'threshold': 100},
+                {'name': 'inactivity_timeout', 'enabled': True, 'threshold_minutes': 15}
+            ]
+        
+        rules = self._rules['finalization'].get('rules', [])
+        return [r for r in rules if r.get('enabled', False)]
+    
+    def get_finalization_rule(self, rule_name: str) -> Optional[Dict[str, Any]]:
+        """
+        Get a specific finalization rule by name.
+        
+        Args:
+            rule_name: Name of the rule to get
+            
+        Returns:
+            Rule dictionary if found and enabled, None otherwise
+        """
+        rules = self.get_finalization_rules()
+        for rule in rules:
+            if rule.get('name') == rule_name:
+                return rule
+        return None
     
     def reload_rules(self) -> None:
         """Reload rules from file (useful for hot-reloading in development)."""

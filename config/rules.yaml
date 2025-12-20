@@ -131,6 +131,35 @@ grouping:
       match_type: "exact"
       require_all_fields: true
 
+finalization:
+  # Rules to determine when a group should be finalized
+  # All enabled rules are evaluated using OR logic
+  rules:
+    - name: "max_size"
+      enabled: true
+      description: "Finalize when group reaches maximum size"
+      threshold: 10
+      # Group will be finalized when it has >= threshold alerts
+    
+    - name: "severe_alerts_count"
+      enabled: true
+      description: "Finalize when group has enough severe alerts (severity 1-2)"
+      threshold: 5
+      severity_levels: [1, 2]  # critical, major
+      # Group will be finalized when it has >= threshold alerts with these severity levels
+    
+    - name: "time_since_first_alert"
+      enabled: true
+      description: "Finalize when enough time has passed since first alert"
+      threshold_minutes: 3 # 3 minutes (for now)
+      # Group will be finalized when (current_time - first_alert_time) >= threshold
+    
+    - name: "inactivity_timeout"
+      enabled: true
+      description: "Finalize when no new alerts for specified time"
+      threshold_minutes: 15 
+      # Group will be finalized when no new alerts added for this duration
+
 # ML-based grouping (embeddings) is handled separately in the code
 # and can be enabled/disabled via config.use_embeddings
 

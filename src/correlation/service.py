@@ -18,8 +18,6 @@ class CorrelationService:
         correlation_window_minutes: int = None,
         use_embeddings: bool = None,
         embedding_threshold: float = None,
-        finalization_inactivity_minutes: int = None,
-        max_group_size: int = None,
         rules_file_path: Optional[str] = None
     ):
         """
@@ -55,13 +53,15 @@ class CorrelationService:
                 logger.warning(f"Failed to initialize embedding service: {e}. Continuing without embeddings.")
                 self.use_embeddings = False
         
-        # Group finalization
-        self.finalizer = GroupFinalizer(
-            inactivity_window_minutes=finalization_inactivity_minutes or settings.finalization_inactivity_minutes,
-            max_group_size=max_group_size or settings.max_group_size,
-            min_group_size=settings.min_group_size_for_finalization
-        )
+        # Group finalization with rules from YAML
+        finalization_rules = self.rule_loader.get_finalization_rules()
+        self.finalizer = GroupFinalizer(rules=finalization_rules)
+        
+        # Store finalized groups (for later processing by context builder/RCA)
         self.finalized_groups: List[List[NormalizedAlert]] = []
+        
+        # Track all finalized groups persistently (even after retrieval)
+        self.all_finalized_groups: List[List[NormalizedAlert]] = []
     
     def group_alerts(self, buffer: List[NormalizedAlert]) -> List[List[NormalizedAlert]]:
         """
@@ -206,42 +206,47 @@ class CorrelationService:
         else:
             current_time = datetime.now()
         
-        finalized = self.finalizer.get_finalized_groups(groups, current_time)
+        # Get newly finalized groups
+        newly_finalized = self.finalizer.get_finalized_groups(groups, current_time)
         
-        active_groups = [g for g in groups if g not in finalized]
+        # Separate active groups from finalized ones
+        active_groups = [g for g in groups if not self.finalizer.is_group_finalized(g)]
         
-        self.finalized_groups.extend(finalized)
+        # Store newly finalized groups for retrieval
+        self.finalized_groups.extend(newly_finalized)
         
-        if finalized:
+        # Also keep a persistent copy of all finalized groups
+        self.all_finalized_groups.extend(newly_finalized)
+        
+        if newly_finalized:
             logger.info(f"=" * 80)
-            logger.info(f"FINALIZING {len(finalized)} GROUPS")
+            logger.info(f"FINALIZING {len(newly_finalized)} GROUPS (OR logic: any rule triggered)")
             logger.info(f"=" * 80)
         
-        for idx, group in enumerate(finalized, 1):
+        for idx, group in enumerate(newly_finalized, 1):
             state = self.finalizer.update_group_state(group, current_time)
             
             entities = list(set([a.entity for a in group if a.entity]))
             tenants = list(set([a.tenant for a in group if a.tenant]))
             sources = list(set([a.source for a in group if a.source]))
             classes = list(set([a.class_type for a in group if a.class_type]))
-            groups = list(set([a.group for a in group if a.group]))
+            group_categories = list(set([a.group for a in group if a.group]))
             
-            logger.info(f"  [{idx}/{len(finalized)}] Finalized Group Details:")
+            logger.info(f"  [{idx}/{len(newly_finalized)}] Finalized Group Details:")
             logger.info(f"    Group ID: {state['group_id'][:30]}")
             logger.info(f"    Size: {state['size']} alerts")
             logger.info(f"    Finalization Reason: {state['finalization_reason']}")
             logger.info(f"    Time Range: {group[0].timestamp} to {group[-1].timestamp}")
-            logger.info(f"    Time Span: {state['time_since_last_alert'].total_seconds():.1f} seconds since last alert")
-            logger.info(f"    First Seen: {state.get('first_seen', group[0].timestamp)}")
+            logger.info(f"    Duration: {(state.get('first_alert_time', group[0].timestamp) - state.get('first_seen', group[0].timestamp)).total_seconds()/60:.1f} min since first alert")
             logger.info(f"    Characteristics:")
             logger.info(f"      Entities ({len(entities)}): {entities[:3]}{'...' if len(entities) > 3 else ''}")
             logger.info(f"      Tenants ({len(tenants)}): {tenants}")
             logger.info(f"      Sources ({len(sources)}): {sources[:3]}{'...' if len(sources) > 3 else ''}")
             logger.info(f"      Classes ({len(classes)}): {classes}")
-            logger.info(f"      Groups ({len(groups)}): {groups[:3]}{'...' if len(groups) > 3 else ''}")
+            logger.info(f"      Groups ({len(group_categories)}): {group_categories[:3]}{'...' if len(group_categories) > 3 else ''}")
             logger.info(f"    Ready for context building and RCA processing")
         
-        if finalized:
+        if newly_finalized:
             logger.info(f"=" * 80)
         
         for group in active_groups:
@@ -361,7 +366,7 @@ class CorrelationService:
     
     def get_finalized_groups(self) -> List[List[NormalizedAlert]]:
         """
-        Get groups that have been finalized and are ready for RCA processing.
+        Get groups that have been newly finalized and are ready for RCA processing.
         
         Returns:
             List of finalized groups. After calling this, the finalized groups
@@ -369,8 +374,27 @@ class CorrelationService:
         """
         finalized = self.finalized_groups.copy()
         self.finalized_groups.clear()  
-        logger.info(f"Retrieved {len(finalized)} finalized groups for RCA processing")
+        if finalized:
+            logger.info(f"Retrieved {len(finalized)} finalized groups for RCA processing")
         return finalized
+    
+    def get_all_finalized_groups(self) -> List[List[NormalizedAlert]]:
+        """
+        Get all groups that have ever been finalized (for summary/reporting).
+        
+        Returns:
+            List of all finalized groups (persistent, not cleared).
+        """
+        return self.all_finalized_groups.copy()
+    
+    def get_finalization_stats(self) -> Dict:
+        """
+        Get statistics about finalized groups.
+        
+        Returns:
+            Dict with finalization statistics from the finalizer.
+        """
+        return self.finalizer.get_finalization_stats()
     
     def get_group_state(self, group: List[NormalizedAlert]) -> Dict:
         """
@@ -387,4 +411,16 @@ class CorrelationService:
         else:
             current_time = datetime.now()
         return self.finalizer.update_group_state(group, current_time)
+    
+    def is_group_finalized(self, group: List[NormalizedAlert]) -> bool:
+        """
+        Check if a group is finalized.
+        
+        Args:
+            group: Group to check
+            
+        Returns:
+            True if group is finalized
+        """
+        return self.finalizer.is_group_finalized(group)
 

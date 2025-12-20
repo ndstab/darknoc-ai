@@ -1,5 +1,6 @@
 """Alert stream generator from data files."""
 import os
+from pathlib import Path
 from typing import Iterator, Dict, Any
 import pandas as pd
 from src.core.config import settings
@@ -19,7 +20,25 @@ def generate_stream(data_file: str = None) -> Iterator[Dict[str, Any]]:
     Yields:
         Dictionary representing a raw alert row.
     """
-    file_path = data_file or settings.data_file_path
+    # Default to the synthetic alerts CSV file
+    if data_file is None:
+        # Find the most recent synthetic alerts file in data directory
+        project_root = Path(__file__).parent.parent.parent
+        data_dir = project_root / "data"
+        if data_dir.exists():
+            csv_files = [f for f in data_dir.glob("synthetic-alerts-*.csv")]
+            if csv_files:
+                # Use the most recent file (by filename, which includes timestamp)
+                csv_files.sort(reverse=True)
+                file_path = str(csv_files[0])
+            else:
+                # Fallback to default filename
+                file_path = str(data_dir / "synthetic-alerts-1765991868096.csv")
+        else:
+            # Fallback if data directory doesn't exist
+            file_path = "data/synthetic-alerts-1765991868096.csv"
+    else:
+        file_path = data_file
 
     try:
         _, ext = os.path.splitext(file_path.lower())
