@@ -20,7 +20,9 @@ from src.ingestion.stream import generate_stream
 from src.ingestion.normalizer import normalize_alert
 from src.detection.service import DetectionService
 from src.correlation.service import CorrelationService
-from src.models.schemas import NormalizedAlert
+from src.context.builder import ContextBuilder
+from src.rca.service import RCAService
+from src.models.schemas import NormalizedAlert, Incident
 from src.core.logging import logger
 
 
@@ -355,7 +357,12 @@ def run_live_pipeline(
     """
     detection = DetectionService()
     correlation = CorrelationService()
+    context_builder = ContextBuilder()
+    rca_service = RCAService()
     tracker = GroupTracker()
+    
+    # Track incidents for RCA
+    incidents_processed = []
     
     processed: List[NormalizedAlert] = []
     alert_count = 0
@@ -483,7 +490,7 @@ def run_live_pipeline(
                             if alert_in_group.entity:
                                 tracker.group_sites[group_id].add(alert_in_group.entity)
                         
-                            tracker.group_names[group_id] = _get_group_name(group, group[0])
+                        tracker.group_names[group_id] = _get_group_name(group, group[0])
                         
                         if len(group) > 1:
                             tracker.group_strategies[group_id] = correlation._get_grouping_strategy(group)
@@ -501,6 +508,41 @@ def run_live_pipeline(
                         finalization_reason,
                         alert.timestamp
                     )
+                    
+                    # Generate RCA for finalized group
+                    try:
+                        logger.info(f"Generating RCA for finalized group {group_id}")
+                        
+                        # Build context and create incident
+                        context = context_builder.build_context(group)
+                        topology_graph = context.get('topology', {})
+                        
+                        # Create incident
+                        incident = Incident(
+                            alerts=group,
+                            topology_graph=topology_graph,
+                            max_severity=max([a.severity for a in group]) if group else None,
+                            customers=list(set([a.tenant for a in group if a.tenant]))
+                        )
+                        
+                        # Generate RCA
+                        incident = rca_service.process_incident(incident)
+                        incidents_processed.append(incident)
+                        
+                        # Save to CSV
+                        csv_path = rca_service.save_incident_to_csv(incident)
+                        logger.info(f"✓ RCA generated and saved to: {csv_path}")
+                        
+                        print(f"\n{'='*100}")
+                        print(f"RCA GENERATED for Group {group_id}")
+                        print(f"  Incident ID: {incident.id}")
+                        print(f"  Alerts: {len(incident.alerts)}")
+                        print(f"  RCA saved to: {csv_path}")
+                        print(f"{'='*100}\n")
+                        
+                    except Exception as e:
+                        logger.error(f"Error generating RCA for group {group_id}: {e}")
+                        print(f"\n⚠ Warning: Failed to generate RCA for group {group_id}: {e}\n")
             
             group_info = tracker.get_group_info(alert.id)
             total_groups = len(tracker.group_sizes)
@@ -567,8 +609,24 @@ def run_live_pipeline(
         f"(total seen={alert_count}, duplicates={duplicate_count})"
     )
     logger.info(f"Log file saved to: {log_file}")
+    logger.info(f"Total incidents with RCA generated: {len(incidents_processed)}")
     
+    # Print detailed group summary
     tracker.print_summary()
+    
+    # Print RCA summary
+    if incidents_processed:
+        print("\n" + "=" * 150)
+        print("RCA SUMMARY")
+        print("=" * 150)
+        print(f"Total Incidents Processed: {len(incidents_processed)}")
+        print(f"RCA Output Directory: rca_output/")
+        print("\nIncidents:")
+        for incident in incidents_processed:
+            print(f"  - {incident.id}: {len(incident.alerts)} alerts, "
+                  f"max severity: {incident.max_severity}, "
+                  f"RCA: {'✓' if incident.narrative else '✗'}")
+        print("=" * 150)
 
 
 if __name__ == "__main__":

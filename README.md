@@ -41,7 +41,11 @@ darknoc/
 
 ### RCA Service
 - Builds readable context from grouped alerts
-- Mock LLM integration (ready for GPT-4 or similar)
+- Multiple LLM provider support:
+  - **Ollama** (local models like llama3, mistral, etc.) - Recommended for local development
+  - **OpenAI** (GPT-4, GPT-3.5-turbo)
+  - **HuggingFace** (local or API-based models)
+  - **Mock** (for testing without LLM)
 - Generates incident narratives
 
 ## Installation
@@ -104,11 +108,48 @@ The system uses alert data from `data/matrecomm_synthetic_alerts.xlsx` with the 
 ## Configuration
 
 Configuration is managed through environment variables (see `src/core/config.py`):
+
+### General Settings
 - `DEDUPLICATION_WINDOW_MINUTES`: Default 5
 - `CORRELATION_WINDOW_MINUTES`: Default 10
 - `LOG_LEVEL`: Default "INFO"
 - `API_HOST`: Default "0.0.0.0"
 - `API_PORT`: Default 8000
+
+### RCA/LLM Provider Settings
+- `RCA_PROVIDER`: Options: `"ollama"` (default), `"openai"`, `"huggingface"`, `"mock"`
+
+#### Using Ollama (Local LLM)
+1. Install Ollama: https://ollama.ai
+2. Pull a model (e.g., llama3):
+   ```bash
+   ollama pull llama3
+   ```
+3. Start Ollama (usually runs automatically):
+   ```bash
+   ollama serve
+   ```
+4. Configure in `.env` or environment:
+   ```bash
+   RCA_PROVIDER=ollama
+   OLLAMA_BASE_URL=http://localhost:11434  # Default
+   OLLAMA_MODEL=llama3  # or llama3:8b, mistral, etc.
+   ```
+
+#### Using OpenAI
+```bash
+RCA_PROVIDER=openai
+OPENAI_API_KEY=your-api-key
+OPENAI_MODEL=gpt-4o-mini  # or gpt-4, gpt-3.5-turbo
+```
+
+#### Using HuggingFace
+```bash
+RCA_PROVIDER=huggingface
+HUGGINGFACE_API_TOKEN=your-token  # Optional but recommended
+HUGGINGFACE_MODEL=google/flan-t5-large
+USE_LOCAL_MODEL=false  # Set to true for local models
+```
 
 ## Tech Stack
 
@@ -120,6 +161,34 @@ Configuration is managed through environment variables (see `src/core/config.py`
 - Uvicorn (ASGI server)
 
 ## Testing
+
+### Test Ollama RCA Generation
+
+To test RCA generation with Ollama:
+
+1. Make sure Ollama is running and the model is available:
+   ```bash
+   ollama serve
+   ollama list  # Check available models
+   ollama pull llama3  # If not already pulled
+   ```
+
+2. Set the provider to Ollama (in `.env` or environment):
+   ```bash
+   export RCA_PROVIDER=ollama
+   export OLLAMA_MODEL=llama3
+   ```
+
+3. Run the test script:
+   ```bash
+   python test_ollama_rca.py
+   ```
+
+This will:
+- Process alerts until finding a finalized group
+- Generate RCA using your local Ollama model
+- Display the generated narrative
+- Save the incident to a CSV file
 
 ### Test the Pipeline Components
 

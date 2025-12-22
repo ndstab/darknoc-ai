@@ -17,6 +17,11 @@ networkx>=3.0
 sentence-transformers>=2.2.0
 torch>=2.0.0  # Required by sentence-transformers
 
+# LLM dependencies for RCA
+openai>=1.0.0  # For OpenAI API (GPT-4, GPT-3.5)
+huggingface-hub>=0.20.0  # For HuggingFace models (optional)
+transformers>=4.35.0  # For local HuggingFace models (optional)
+
 # Async support (built-in with Python 3.11+)
 # asyncio is part of the standard library
 
