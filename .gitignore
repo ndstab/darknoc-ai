@@ -68,3 +68,6 @@ logs/
 
 #grouping insights
 insights/
+
+rca_output/
+darknoc-demo/

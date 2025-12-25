@@ -45,7 +45,12 @@ class ContextBuilder:
         last_alert = sorted_alerts[-1]
         time_span = (last_alert.timestamp - first_alert.timestamp).total_seconds()
         
-        entities = [alert.entity or alert.source for alert in sorted_alerts if alert.entity or alert.source]
+        # Use primary_ci_id for topology matching (new format) or fallback to entity/source
+        entities = [
+            alert.primary_ci_id or alert.entity or alert.source 
+            for alert in sorted_alerts 
+            if alert.primary_ci_id or alert.entity or alert.source
+        ]
         sources = [alert.source for alert in sorted_alerts if alert.source]
         relevant_nodes = set(entities + sources)
         
@@ -80,9 +85,12 @@ class ContextBuilder:
             alerts_by_entity[entity].sort(key=lambda a: a.timestamp)
         
         unique_tenants = list(set([alert.tenant for alert in sorted_alerts if alert.tenant]))
+        unique_sites = list(set([alert.site_id for alert in sorted_alerts if alert.site_id]))
         unique_envs = list(set([alert.env for alert in sorted_alerts if alert.env]))
         unique_regions = list(set([alert.region for alert in sorted_alerts if alert.region]))
         unique_metrics = list(set([alert.metric for alert in sorted_alerts if alert.metric]))
+        unique_alarm_codes = list(set([alert.alarm_code for alert in sorted_alerts if alert.alarm_code]))
+        unique_alarm_families = list(set([alert.alarm_family for alert in sorted_alerts if alert.alarm_family]))
         
         timeline = []
         for alert in sorted_alerts[:10]:  
@@ -155,9 +163,12 @@ class ContextBuilder:
             
             "scope": {
                 "tenants": unique_tenants,
+                "sites": unique_sites,
                 "environments": unique_envs,
                 "regions": unique_regions,
-                "metrics": unique_metrics
+                "metrics": unique_metrics,
+                "alarm_codes": unique_alarm_codes,
+                "alarm_families": unique_alarm_families
             },
             
             "topology": {

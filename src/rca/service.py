@@ -1,15 +1,15 @@
 """RCA service with LLM integration for generating root cause analysis."""
 import json
 import os
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from datetime import datetime
 import csv
-from src.models.schemas import Incident
-from src.context.builder import ContextBuilder
+from src.models.schemas import Incident, NormalizedAlert
+from src.topology.neo4j_queries import build_context_pack
 from src.core.config import settings
 from src.core.logging import logger
 
-# Try to import requests for fallback API calls
+# Try to import requests for Ollama API calls
 try:
     import requests
     HAS_REQUESTS = True
@@ -21,71 +21,15 @@ class RCAService:
     """Service for generating Root Cause Analysis narratives using LLM."""
     
     def __init__(self):
-        """Initialize RCA service with LLM provider."""
-        self.context_builder = ContextBuilder()
+        """Initialize RCA service with Ollama provider."""
         self.provider = settings.rca_provider.lower()
-        self._llm_client = None
         
-        if self.provider == "openai":
-            self._init_openai()
-        elif self.provider == "huggingface":
-            self._init_huggingface()
-        elif self.provider == "ollama":
+        if self.provider == "ollama":
             self._init_ollama()
         elif self.provider == "mock":
             logger.info("Using mock LLM provider for RCA")
         else:
             logger.warning(f"Unknown RCA provider: {self.provider}, falling back to mock")
-            self.provider = "mock"
-    
-    def _init_openai(self):
-        """Initialize OpenAI client."""
-        try:
-            from openai import OpenAI
-            
-            api_key = settings.openai_api_key or os.getenv("OPENAI_API_KEY")
-            if not api_key:
-                logger.warning("OpenAI API key not found. Set OPENAI_API_KEY env var or in .env file. Falling back to mock.")
-                self.provider = "mock"
-                return
-            
-            self._llm_client = OpenAI(api_key=api_key)
-            logger.info(f"OpenAI client initialized (model: {settings.openai_model})")
-        except ImportError:
-            logger.error("openai package not installed. Install with: pip install openai")
-            self.provider = "mock"
-    
-    def _init_huggingface(self):
-        """Initialize HuggingFace client."""
-        try:
-            if settings.use_local_model:
-                from transformers import pipeline
-                model_name = settings.huggingface_model
-                logger.info(f"Loading local HuggingFace model: {model_name}")
-                self._llm_client = pipeline(
-                    "text-generation",
-                    model=model_name,
-                    device_map="auto"
-                )
-            else:
-                from huggingface_hub import InferenceClient
-                # Token is optional - you can use free models without token, but token gives better rate limits
-                api_token = settings.huggingface_api_token or os.getenv("HUGGINGFACE_API_TOKEN")
-                
-                if api_token:
-                    self._llm_client = InferenceClient(token=api_token)
-                    logger.info(f"HuggingFace client initialized with token (model: {settings.huggingface_model})")
-                else:
-                    # Try without token (works for some free models, but may have rate limits)
-                    logger.warning("HuggingFace API token not found. Using without token (may have rate limits).")
-                    logger.info("Get a free token at https://huggingface.co/settings/tokens for better performance")
-                    self._llm_client = InferenceClient()  # No token - works for free models
-                    logger.info(f"HuggingFace client initialized without token (model: {settings.huggingface_model})")
-        except ImportError:
-            logger.error("huggingface-hub or transformers not installed. Install with: pip install huggingface-hub transformers")
-            self.provider = "mock"
-        except Exception as e:
-            logger.error(f"Error initializing HuggingFace client: {e}. Falling back to mock.")
             self.provider = "mock"
     
     def _init_ollama(self):
@@ -135,227 +79,42 @@ class RCAService:
             logger.error(f"Error initializing Ollama client: {e}. Falling back to mock.")
             self.provider = "mock"
     
-    def _build_rca_prompt(self, context: Dict[str, Any]) -> str:
+    def _build_rca_prompt(self, alarm_json: Dict[str, Any], topology_ctx: Dict[str, Any], similar_cases: List[Dict[str, Any]]) -> str:
         """
-        Build a comprehensive prompt for RCA analysis.
+        Build a comprehensive prompt for RCA analysis matching darknoc-demo pattern.
         
         Args:
-            context: Context dictionary from ContextBuilder
+            alarm_json: Alarm/incident data as dictionary
+            topology_ctx: Topology context from Neo4j (build_context_pack output)
+            similar_cases: List of similar cases from Milvus (can be empty)
             
         Returns:
             Formatted prompt string
         """
-        prompt = f"""You are an expert Site Reliability Engineer (SRE) performing Root Cause Analysis (RCA) for a production incident.
+        prompt = f"""You are a Private 5G NOC RCA assistant.
+Return JSON with:
+- rca_hypothesis: {{summary, confidence_0_to_1, evidence[]}}
+- alternate_hypotheses: [{{summary, confidence_0_to_1, evidence[]}}, ...]
+- diagnostics: [{{step, command_or_check, expected_observation, next_if_failed}}, ...]
+- remediation: [{{action, risk, rollback, verification}}, ...]
+- impact: {{scope, affected_services, affected_sites, customer_visible}}
 
-INCIDENT SUMMARY:
-- Total Alerts: {context['alert_count']}
-- Time Span: {context['time_range']['span_minutes']:.2f} minutes
-- Max Severity: {context['severity']['max_severity']}
-- Critical Alerts: {context['severity']['critical_count']}
+Inputs:
+A) alarm_json:
+{json.dumps(alarm_json, indent=2, default=str)}
 
-FIRST CRITICAL ALERT (Likely Root Cause):
-"""
-        
-        if context['severity']['first_critical_alert']:
-            fc = context['severity']['first_critical_alert']
-            prompt += f"""
-- Timestamp: {fc['timestamp']}
-- Source: {fc['source']}
-- Entity: {fc['entity']}
-- Metric: {fc['metric']}
-- Summary: {fc['summary']}
-"""
-        else:
-            prompt += "- No critical alerts found\n"
-        
-        prompt += f"""
-AFFECTED COMPONENTS:
-"""
-        
-        # Sources
-        if context['affected_components']['sources']:
-            prompt += "\nSources:\n"
-            for source, info in context['affected_components']['sources'].items():
-                prompt += f"  - {source}: {info['alert_count']} alerts, severities: {', '.join(info['severities'])}, first at {info['first_alert']}\n"
-        
-        # Entities
-        if context['affected_components']['entities']:
-            prompt += "\nEntities:\n"
-            for entity, info in context['affected_components']['entities'].items():
-                prompt += f"  - {entity}: {info['alert_count']} alerts, severities: {', '.join(info['severities'])}, first at {info['first_alert']}\n"
-        
-        prompt += f"""
-TIMELINE (First 10 Events):
-"""
-        for i, event in enumerate(context['timeline'][:10], 1):
-            prompt += f"{i}. [{event['timestamp']}] {event['source']}/{event['entity']}: {event['metric']} (severity: {event['severity_level']})\n"
-        
-        if context['metrics_with_values']:
-            prompt += f"""
-METRIC THRESHOLD VIOLATIONS:
-"""
-            for metric in context['metrics_with_values'][:10]:
-                prompt += f"  - {metric['metric']}: value={metric['value']}, threshold={metric['threshold']}, source={metric['source']}, entity={metric['entity']}\n"
-        
-        if context['topology']['node_count'] > 0:
-            prompt += f"""
-TOPOLOGY (Affected Nodes):
-- Nodes: {', '.join(context['topology']['nodes'][:10])}
-- Total connections: {context['topology']['edge_count']}
-"""
-        
-        prompt += """
-SCOPE:
-"""
-        if context['scope']['tenants']:
-            prompt += f"- Tenants: {', '.join(context['scope']['tenants'])}\n"
-        if context['scope']['environments']:
-            prompt += f"- Environments: {', '.join(context['scope']['environments'])}\n"
-        if context['scope']['regions']:
-            prompt += f"- Regions: {', '.join(context['scope']['regions'])}\n"
-        
-        prompt += """
-TASK:
-Provide a comprehensive Root Cause Analysis (RCA) for this incident. Your analysis should include:
+B) topology_context (Neo4j subgraph triples):
+{json.dumps(topology_ctx, indent=2, default=str)}
 
-1. ROOT CAUSE: Identify the most likely root cause based on the first critical alert and timeline
-2. IMPACT: Describe what was affected and the severity
-3. TIMELINE ANALYSIS: Explain how the incident escalated
-4. CONTRIBUTING FACTORS: List any contributing factors or cascading failures
-5. RECOMMENDATIONS: Provide actionable recommendations to prevent recurrence
+C) similar_cases (Milvus top matches):
+{json.dumps(similar_cases, indent=2, default=str)}
 
-Format your response clearly with sections. Be specific and technical.
-
-RCA ANALYSIS:
+Rules:
+- Use only evidence from inputs.
+- If something is missing, request specific telemetry.
+- Mention CI IDs, nf/vrf/dnn/snssai, interface/peer_ip when relevant.
 """
-        
         return prompt
-    
-    def _call_openai(self, prompt: str) -> str:
-        """Call OpenAI API for RCA generation."""
-        try:
-            response = self._llm_client.chat.completions.create(
-                model=settings.openai_model,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are an expert SRE performing Root Cause Analysis. Provide detailed, technical, and actionable RCA reports."
-                    },
-                    {
-                        "role": "user",
-                        "content": prompt
-                    }
-                ],
-                temperature=0.3,  # Lower temperature for more focused analysis
-                max_tokens=2000
-            )
-            return response.choices[0].message.content.strip()
-        except Exception as e:
-            logger.error(f"Error calling OpenAI API: {e}")
-            raise
-    
-    def _call_huggingface(self, prompt: str) -> str:
-        """Call HuggingFace API or local model for RCA generation."""
-        try:
-            if settings.use_local_model:
-                # Local model
-                result = self._llm_client(
-                    prompt,
-                    max_new_tokens=1000,
-                    temperature=0.3,
-                    do_sample=True,
-                    return_full_text=False
-                )
-                return result[0]['generated_text'].strip()
-            else:
-                # HuggingFace Inference API
-                # Use text-generation with proper error handling
-                try:
-                    logger.info(f"Calling HuggingFace text-generation API with model: {settings.huggingface_model}")
-                    
-                    # Use the prompt directly (most models handle plain text well)
-                    response = self._llm_client.text_generation(
-                        prompt,
-                        model=settings.huggingface_model,
-                        max_new_tokens=1000,  # Reduced for reliability
-                        temperature=0.7,
-                        top_p=0.95,
-                        do_sample=True
-                    )
-                    
-                    logger.debug(f"Received response type: {type(response)}")
-                    
-                    # Handle different response formats
-                    if isinstance(response, str):
-                        result = response.strip()
-                    elif isinstance(response, dict):
-                        result = response.get('generated_text', response.get('text', str(response))).strip()
-                    elif hasattr(response, 'generated_text'):
-                        result = response.generated_text.strip()
-                    else:
-                        result = str(response).strip()
-                    
-                    if not result or len(result) < 10:
-                        raise ValueError("Response too short or empty")
-                    
-                    logger.info(f"Successfully generated {len(result)} characters")
-                    return result
-                    
-                except Exception as e:
-                    error_type = type(e).__name__
-                    error_msg = str(e) if str(e) else repr(e)
-                    logger.error(f"HuggingFace API error ({error_type}): {error_msg}")
-                    logger.error(f"Model: {settings.huggingface_model}, Provider: {self.provider}")
-                    
-                    # Try alternative: use HTTP requests directly if available
-                    if HAS_REQUESTS:
-                        try:
-                            logger.info("Trying alternative API call method (direct HTTP)...")
-                        
-                            api_token = settings.huggingface_api_token or os.getenv("HUGGINGFACE_API_TOKEN")
-                            headers = {}
-                            if api_token:
-                                headers["Authorization"] = f"Bearer {api_token}"
-                            
-                            api_url = f"https://api-inference.huggingface.co/models/{settings.huggingface_model}"
-                            payload = {
-                                "inputs": prompt,
-                                "parameters": {
-                                    "max_new_tokens": 1000,
-                                    "temperature": 0.7,
-                                    "return_full_text": False
-                                }
-                            }
-                            
-                            response = requests.post(api_url, headers=headers, json=payload, timeout=30)
-                            response.raise_for_status()
-                            result = response.json()
-                            
-                            if isinstance(result, list) and len(result) > 0:
-                                generated_text = result[0].get('generated_text', '')
-                            elif isinstance(result, dict):
-                                generated_text = result.get('generated_text', result.get('text', ''))
-                            else:
-                                generated_text = str(result)
-                            
-                            if generated_text:
-                                logger.info("Alternative API method succeeded")
-                                return generated_text.strip()
-                            else:
-                                raise ValueError("Empty response from alternative API")
-                            
-                        except Exception as alt_error:
-                            logger.error(f"Alternative API method also failed: {alt_error}")
-                            raise e  # Raise original error
-                    else:
-                        logger.warning("requests library not available for fallback API call")
-                        raise e  # Raise original error
-        except Exception as e:
-            logger.error(f"Error calling HuggingFace API: {e}")
-            # If rate limited or other error, provide helpful message
-            if "rate limit" in str(e).lower() or "429" in str(e):
-                logger.warning("HuggingFace rate limit hit. Consider adding HUGGINGFACE_API_TOKEN for better limits.")
-            raise
     
     def _call_ollama(self, prompt: str) -> str:
         """Call Ollama API for RCA generation."""
@@ -374,7 +133,7 @@ RCA ANALYSIS:
                 "messages": [
                     {
                         "role": "system",
-                        "content": "You are an expert SRE performing Root Cause Analysis. Provide detailed, technical, and actionable RCA reports."
+                        "content": "You are an expert SRE performing Root Cause Analysis. Provide detailed, technical, and actionable RCA reports in JSON format."
                     },
                     {
                         "role": "user",
@@ -426,88 +185,202 @@ RCA ANALYSIS:
             logger.error(f"Error calling Ollama API: {e}")
             raise
     
-    def _call_mock(self, context: Dict[str, Any]) -> str:
+    def _call_mock(self, alarm_json: Dict[str, Any], topology_ctx: Dict[str, Any], similar_cases: List[Dict[str, Any]]) -> str:
         """Generate mock RCA for testing."""
-        first_critical = context['severity']['first_critical_alert']
-        if first_critical:
-            root_cause = f"{first_critical['source']} - {first_critical['metric']}"
-        else:
-            root_cause = "Unknown"
+        start_ci = topology_ctx.get("start_ci", "Unknown")
+        enterprise_id = topology_ctx.get("enterprise_id", "Unknown")
+        site_id = topology_ctx.get("site_id", "Unknown")
         
-        return f"""ROOT CAUSE ANALYSIS (Mock)
-
-1. ROOT CAUSE:
-The incident appears to have originated from: {root_cause}
-Based on the timeline analysis, this was the first critical alert detected.
-
-2. IMPACT:
-- Total alerts: {context['alert_count']}
-- Affected sources: {len(context['affected_components']['sources'])}
-- Affected entities: {len(context['affected_components']['entities'])}
-- Time span: {context['time_range']['span_minutes']:.2f} minutes
-
-3. TIMELINE ANALYSIS:
-The incident escalated over {context['time_range']['span_minutes']:.2f} minutes, starting with critical alerts and potentially cascading to other components.
-
-4. CONTRIBUTING FACTORS:
-- Multiple components affected simultaneously
-- Potential resource constraints or dependency failures
-
-5. RECOMMENDATIONS:
-- Review resource allocation for affected components
-- Implement better monitoring and alerting thresholds
-- Consider implementing circuit breakers for dependent services
-- Review topology dependencies to identify single points of failure
-"""
+        return json.dumps({
+            "rca_hypothesis": {
+                "summary": f"Mock RCA: Potential issue with CI {start_ci}",
+                "confidence_0_to_1": 0.7,
+                "evidence": [
+                    f"Primary CI: {start_ci}",
+                    f"Enterprise: {enterprise_id}, Site: {site_id}",
+                    f"Found {len(similar_cases)} similar cases"
+                ]
+            },
+            "alternate_hypotheses": [
+                {
+                    "summary": "Alternative: Network connectivity issue",
+                    "confidence_0_to_1": 0.5,
+                    "evidence": ["Topology shows network dependencies"]
+                }
+            ],
+            "diagnostics": [
+                {
+                    "step": 1,
+                    "command_or_check": "Check CI status",
+                    "expected_observation": "CI should be operational",
+                    "next_if_failed": "Check network connectivity"
+                }
+            ],
+            "remediation": [
+                {
+                    "action": "Restart affected service",
+                    "risk": "Low",
+                    "rollback": "Revert to previous configuration",
+                    "verification": "Monitor metrics for 5 minutes"
+                }
+            ],
+            "impact": {
+                "scope": "Site-level",
+                "affected_services": ["Unknown"],
+                "affected_sites": [site_id],
+                "customer_visible": False
+            }
+        }, indent=2)
     
-    def generate_narrative(self, context: Dict[str, Any]) -> str:
+    def generate_rca(self, alarm_json: Dict[str, Any], topology_ctx: Dict[str, Any], similar_cases: List[Dict[str, Any]] = None) -> str:
         """
-        Generate an RCA narrative from context using LLM.
+        Generate an RCA narrative from alarm, topology context, and similar cases.
         
         Args:
-            context: Context dictionary from ContextBuilder
+            alarm_json: Alarm/incident data as dictionary
+            topology_ctx: Topology context from Neo4j (build_context_pack output)
+            similar_cases: List of similar cases from Milvus (optional, defaults to empty list)
             
         Returns:
-            RCA narrative string
+            RCA narrative string (JSON format)
         """
+        if similar_cases is None:
+            similar_cases = []
+        
         logger.info(f"Generating RCA narrative using {self.provider} provider")
         
         if self.provider == "mock":
-            return self._call_mock(context)
+            return self._call_mock(alarm_json, topology_ctx, similar_cases)
         
-        prompt = self._build_rca_prompt(context)
+        prompt = self._build_rca_prompt(alarm_json, topology_ctx, similar_cases)
         
         try:
-            if self.provider == "openai":
-                narrative = self._call_openai(prompt)
-            elif self.provider == "huggingface":
-                narrative = self._call_huggingface(prompt)
-            elif self.provider == "ollama":
+            if self.provider == "ollama":
                 narrative = self._call_ollama(prompt)
             else:
-                narrative = self._call_mock(context)
+                narrative = self._call_mock(alarm_json, topology_ctx, similar_cases)
             
             logger.info(f"RCA narrative generated successfully ({len(narrative)} characters)")
             return narrative
         except Exception as e:
             logger.error(f"Error generating RCA narrative: {e}. Falling back to mock.")
-            return self._call_mock(context)
+            return self._call_mock(alarm_json, topology_ctx, similar_cases)
     
-    def process_incident(self, incident: Incident) -> Incident:
+    def _extract_alarm_data(self, incident: Incident) -> Dict[str, Any]:
         """
-        Process an incident to generate RCA narrative.
+        Extract alarm data from incident for RCA processing.
         
         Args:
             incident: Incident object
             
         Returns:
+            Dictionary with alarm data in darknoc format
+        """
+        if not incident.alerts:
+            return {}
+        
+        # Use the first alert as primary, but include all alerts
+        primary_alert = incident.alerts[0]
+        
+        # Extract tenant info from alerts
+        tenant_info = {
+            "enterprise_id": primary_alert.tenant_enterprise_id or primary_alert.tenant,
+            "enterprise_name": primary_alert.tenant_enterprise_name,
+            "site_id": primary_alert.site_id,
+            "site_name": primary_alert.site_name
+        }
+        
+        # Extract CI references from alerts
+        ci_refs = []
+        for alert in incident.alerts:
+            if alert.ci_refs:
+                ci_refs.extend(alert.ci_refs)
+            elif alert.primary_ci_id:
+                ci_refs.append({
+                    "ci_id": alert.primary_ci_id,
+                    "ci_type": alert.primary_ci_type or "Unknown",
+                    "role": "PRIMARY" if alert == primary_alert else "SECONDARY"
+                })
+        
+        # Build alarm JSON in darknoc format
+        alarm_json = {
+            "event_id": primary_alert.event_id or primary_alert.id,
+            "event_time": primary_alert.timestamp.isoformat(),
+            "ingest_time": (primary_alert.ingest_time or primary_alert.timestamp).isoformat(),
+            "source": {
+                "system": primary_alert.source_system or primary_alert.source,
+                "vendor": primary_alert.source_vendor,
+                "collector_id": primary_alert.source_collector_id
+            },
+            "tenant": tenant_info,
+            "severity": {
+                "level": primary_alert.severity_level,
+                "score": primary_alert.severity_score or (primary_alert.severity / 10.0),
+                "confidence": primary_alert.severity_confidence
+            },
+            "state": {
+                "status": primary_alert.state_status or primary_alert.status,
+                "first_seen": (primary_alert.first_seen or primary_alert.timestamp).isoformat(),
+                "last_seen": (primary_alert.last_seen or primary_alert.timestamp).isoformat(),
+                "occurrence_count": primary_alert.occurrence_count or len(incident.alerts)
+            },
+            "alarm": {
+                "alarm_code": primary_alert.alarm_code or primary_alert.metric,
+                "alarm_family": primary_alert.alarm_family,
+                "title": primary_alert.summary,
+                "description": primary_alert.description or primary_alert.summary,
+                "probable_symptom": primary_alert.probable_symptom
+            },
+            "ci_refs": ci_refs,
+            "topology_hints": primary_alert.topology_hints or {},
+            "normalized_evidence": primary_alert.normalized_evidence or {},
+            "raw": primary_alert.raw or {},
+            "dedupe": {
+                "fingerprint": primary_alert.dedupe_fingerprint,
+                "grouping_keys": primary_alert.dedupe_grouping_keys or []
+            },
+            # Include all alerts in the incident
+            "all_alerts": [
+                {
+                    "id": alert.id,
+                    "timestamp": alert.timestamp.isoformat(),
+                    "source": alert.source,
+                    "entity": alert.entity,
+                    "metric": alert.metric,
+                    "severity": alert.severity,
+                    "severity_level": alert.severity_level,
+                    "summary": alert.summary
+                }
+                for alert in incident.alerts
+            ]
+        }
+        
+        return alarm_json
+    
+    def process_incident(self, incident: Incident, similar_cases: List[Dict[str, Any]] = None) -> Incident:
+        """
+        Process an incident to generate RCA narrative.
+        
+        Args:
+            incident: Incident object
+            similar_cases: Optional list of similar cases from Milvus
+            
+        Returns:
             Incident with narrative populated
         """
-        # Build context using ContextBuilder
-        context = self.context_builder.build_context(incident.alerts)
+        if similar_cases is None:
+            similar_cases = []
+        
+        # Extract alarm data
+        alarm_json = self._extract_alarm_data(incident)
+        
+        # Build topology context from Neo4j
+        tenant_info = alarm_json.get("tenant", {})
+        ci_refs = alarm_json.get("ci_refs", [])
+        topology_ctx = build_context_pack(tenant_info, ci_refs)
         
         # Generate RCA narrative
-        narrative = self.generate_narrative(context)
+        narrative = self.generate_rca(alarm_json, topology_ctx, similar_cases)
         
         incident.narrative = narrative
         logger.info(f"Generated narrative for incident {incident.id}")
@@ -556,8 +429,15 @@ The incident escalated over {context['time_range']['span_minutes']:.2f} minutes,
             # RCA Narrative
             writer.writerow(["ROOT CAUSE ANALYSIS"])
             if incident.narrative:
-                # Split narrative into lines for better readability
-                narrative_lines = incident.narrative.split('\n')
+                # Try to parse as JSON for better formatting
+                try:
+                    narrative_json = json.loads(incident.narrative)
+                    narrative_formatted = json.dumps(narrative_json, indent=2)
+                    narrative_lines = narrative_formatted.split('\n')
+                except (json.JSONDecodeError, TypeError):
+                    # If not JSON, split by lines
+                    narrative_lines = incident.narrative.split('\n')
+                
                 for line in narrative_lines:
                     writer.writerow([line])
             else:

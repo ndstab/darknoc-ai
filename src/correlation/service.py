@@ -298,7 +298,8 @@ class CorrelationService:
                     return False
                 continue
             
-            if field == 'topology_node' and (not val1 or val1 == "" or not val2 or val2 == ""):
+            # Handle empty string fields (legacy topology_node, new primary_ci_id, etc.)
+            if field in ['topology_node', 'primary_ci_id', 'dedupe_fingerprint'] and (not val1 or val1 == "" or not val2 or val2 == ""):
                 if require_all:
                     return False
                 continue
